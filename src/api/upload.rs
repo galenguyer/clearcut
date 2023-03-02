@@ -1,0 +1,106 @@
+use clearcut::Talkgroup;
+use deadpool_postgres::Pool;
+use std::sync::Arc;
+
+use clearcut::transcribe::TranscriptionClient;
+
+use axum::extract::Multipart;
+use axum::response::IntoResponse;
+use axum::Extension;
+
+use rusoto_s3::S3Client;
+
+pub async fn upload(
+    Extension(pool): Extension<Arc<Pool>>,
+    Extension(s3_client): Extension<Arc<S3Client>>,
+    Extension(transcription_client): Extension<Option<Arc<TranscriptionClient>>>,
+    mut multipart: Multipart,
+) -> impl IntoResponse {
+    let mut call = clearcut::Call::default();
+
+    let mut system = None;
+    while let Some(field) = multipart.next_field().await.unwrap() {
+        let field_name = field.name().unwrap().to_string();
+        let field_data = field.bytes().await.unwrap();
+
+        match field_name.as_str() {
+            "call" => call.audio_data = field_data,
+            "api_key" => {
+                let key = String::from_utf8(field_data.to_vec()).unwrap();
+                system = Some(clearcut::System::from_api_key(&key, &pool).await.unwrap());
+                call.system_id = system.clone().unwrap().id;
+            }
+            "talkgroup_num" => {
+                call.talkgroup = String::from_utf8(field_data.to_vec())
+                    .unwrap()
+                    .parse::<i32>()
+                    .unwrap();
+            }
+            "start_time" => {
+                call.start_time = String::from_utf8(field_data.to_vec())
+                    .unwrap()
+                    .parse::<i64>()
+                    .unwrap();
+            }
+            "stop_time" => {
+                call.end_time = String::from_utf8(field_data.to_vec())
+                    .unwrap()
+                    .parse::<i64>()
+                    .unwrap();
+            }
+            _ => log::debug!("Unknown field: {}", field_name),
+        }
+    }
+
+    call.audio_file = format!(
+        "audio/{0}-{1}-{2}.m4a",
+        call.system_id, call.talkgroup, call.start_time
+    );
+
+    if let Err(e) = call.save(&pool).await {
+        log::error!("Error saving call: {}", e);
+        return "ERR";
+    }
+    if let Err(e) = call.upload(&s3_client).await {
+        log::error!("Error uploading call: {}", e);
+        return "ERR";
+    }
+
+    let talkgroup = Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
+
+    let tg_name = talkgroup
+        .as_ref()
+        .map(|tg| tg.name.clone())
+        .unwrap_or_else(|_| String::from("Unknown"));
+    log::info!("Saved call: {} ({}: {})", call.audio_file, system.unwrap().name, tg_name);
+
+    if let Ok(talkgroup) = talkgroup {
+        if !talkgroup.transcribe {
+            return "OK";
+        }
+        if transcription_client.is_none() {
+            log::debug!(
+                "Call {} has transcription enabled, but no transcription client is configured",
+                call.audio_file
+            );
+            return "OK";
+        }
+
+        let transcription_client = transcription_client.unwrap();
+        log::debug!("Call {} has transcription enabled", call.audio_file);
+
+        match transcription_client.transcribe(&call, talkgroup.prompt).await {
+            Ok(transcript) => {
+                if let Err(e) = transcript.save(&pool).await {
+                    log::error!("Error saving transcript: {}", e);
+                    return "ERR";
+                }
+                log::info!("Transcribed call: {}", call.audio_file);
+            }
+            Err(e) => {
+                log::error!("Error transcribing call: {e}");
+            }
+        }
+    }
+    "OK"
+}
