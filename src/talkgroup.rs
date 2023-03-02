@@ -1,0 +1,68 @@
+use deadpool_postgres::{Pool, PoolError};
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub struct Talkgroup {
+    pub id: i32,
+    pub system_id: String,
+    pub name: String,
+    pub description: String,
+    pub tag: String,
+    pub category: String,
+    pub mode: String,
+    pub transcribe: bool,
+}
+
+impl Talkgroup {
+    pub fn load_from_file() -> Vec<Talkgroup> {
+        let mut talkgroups = Vec::new();
+        let mut rdr = csv::Reader::from_path("talkgroups.csv").unwrap();
+
+        for record in rdr.records().flatten() {
+            let talkgroup = Talkgroup {
+                system_id: "id".to_string(),
+                id: record[0].parse::<i32>().unwrap(),
+                // Column 1 is the Hex ID
+                mode: record[2].to_string(),
+                name: record[3].to_string(),
+                description: record[4].to_string(),
+                tag: record[5].to_string(),
+                category: record[6].to_string(),
+                transcribe: false,
+            };
+            talkgroups.push(talkgroup);
+        }
+
+        talkgroups
+    }
+
+    pub async fn save(&self, pool: &Arc<Pool>) -> Result<(), PoolError> {
+        let postgres = pool.get().await.unwrap();
+
+        let stmt = postgres
+            .prepare(
+                r"INSERT INTO talkgroups (system_id, id, name, description, tag, category, mode, transcribe)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (system_id, id) DO
+            UPDATE
+            SET name = $3, description = $4, tag = $5, category = $6, mode = $7, transcribe = $8"
+            )
+            .await?;
+        postgres
+            .execute(
+                &stmt,
+                &[
+                    &self.system_id,
+                    &self.id,
+                    &self.name,
+                    &self.description,
+                    &self.tag,
+                    &self.category,
+                    &self.mode,
+                    &self.transcribe,
+                ],
+            )
+            .await?;
+
+        Ok(())
+    }
+}

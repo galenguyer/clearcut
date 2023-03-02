@@ -1,0 +1,42 @@
+CREATE TABLE IF NOT EXISTS systems (
+    id TEXT PRIMARY KEY, -- UUID
+    name TEXT NOT NULL,
+    description TEXT,
+    api_key TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
+    modified_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')
+);
+
+CREATE TABLE IF NOT EXISTS talkgroups (
+    system_id TEXT REFERENCES systems(id),
+    id INTEGER,
+    name TEXT,
+    description TEXT,
+    tag TEXT,
+    category TEXT,
+    mode TEXT,
+    transcribe BOOLEAN NOT NULL DEFAULT FALSE,
+    last_seen TIMESTAMP WITH TIME ZONE,
+    PRIMARY KEY (system_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS calls (
+    system_id TEXT REFERENCES systems(id),
+    talkgroup_id INTEGER NOT NULL,
+    start_time INTEGER NOT NULL,
+    end_time INTEGER NOT NULL,
+    audio_file TEXT NOT NULL, -- S3 key
+    transcript TEXT,
+    FOREIGN KEY (system_id, talkgroup_id) REFERENCES talkgroups(system_id, id),
+    PRIMARY KEY (system_id, talkgroup_id, start_time)
+);
+
+CREATE OR REPLACE FUNCTION update_modified_column()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.modified_at = now() AT TIME ZONE 'UTC';
+    RETURN NEW;
+END;
+$$ language 'plpgsql';
+
+CREATE OR REPLACE TRIGGER update_systems_modtime BEFORE UPDATE ON systems FOR EACH ROW EXECUTE PROCEDURE update_modified_column();
