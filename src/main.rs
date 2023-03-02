@@ -1,3 +1,4 @@
+use clearcut::Talkgroup;
 use deadpool_postgres::{Manager, ManagerConfig, Pool};
 use std::env;
 use std::str::FromStr;
@@ -55,14 +56,14 @@ pub async fn main() {
     let s3_client = Arc::new(rusoto_s3::S3Client::new(region));
     log::info!("Created S3 client");
 
-    clearcut::System::new("us.ny.monroe", "Monroe County P25 Trunk", "")
-        .save(&pg_pool)
-        .await
-        .unwrap();
+    // clearcut::System::new("us.ny.monroe", "Monroe County P25 Trunk", "")
+    //     .save(&pg_pool)
+    //     .await
+    //     .unwrap();
 
-    for tg in clearcut::Talkgroup::load_from_file() {
-        tg.save(&pg_pool).await.unwrap();
-    }
+    // for tg in clearcut::Talkgroup::load_from_file() {
+    //     tg.save(&pg_pool).await.unwrap();
+    // }
 
     let transcription_client = match env::var("OPENAI_API_KEY") {
         Ok(api_key) => {
@@ -97,6 +98,7 @@ async fn upload(
 ) -> impl IntoResponse {
     let mut call = clearcut::Call::default();
 
+    let mut system = None;
     while let Some(field) = multipart.next_field().await.unwrap() {
         let field_name = field.name().unwrap().to_string();
         let field_data = field.bytes().await.unwrap();
@@ -105,8 +107,8 @@ async fn upload(
             "call" => call.audio_data = field_data,
             "api_key" => {
                 let key = String::from_utf8(field_data.to_vec()).unwrap();
-                let system = clearcut::System::from_api_key(&key, &pool).await.unwrap();
-                call.system_id = system.id;
+                system = Some(clearcut::System::from_api_key(&key, &pool).await.unwrap());
+                call.system_id = system.clone().unwrap().id;
             }
             "talkgroup_num" => {
                 call.talkgroup = String::from_utf8(field_data.to_vec())
@@ -143,9 +145,15 @@ async fn upload(
         log::error!("Error uploading call: {}", e);
         return "ERR";
     }
-    log::info!("Saved call: {}", call.audio_file);
 
-    let talkgroup = clearcut::Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
+    let talkgroup = Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
+
+    let tg_name = talkgroup
+        .as_ref()
+        .map(|tg| tg.name.clone())
+        .unwrap_or_else(|_| String::from("Unknown"));
+    log::info!("Saved call: {} ({}: {})", call.audio_file, system.unwrap().name, tg_name);
+
     if let Ok(talkgroup) = talkgroup {
         if !talkgroup.transcribe {
             return "OK";

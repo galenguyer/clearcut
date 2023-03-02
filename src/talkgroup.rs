@@ -1,7 +1,7 @@
 use deadpool_postgres::{Pool, PoolError};
 use std::sync::Arc;
 
-#[derive(Debug)]
+#[derive(Debug, Default, Clone)]
 pub struct Talkgroup {
     pub id: i32,
     pub system_id: String,

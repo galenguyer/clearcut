@@ -2,7 +2,7 @@ use deadpool_postgres::{Pool, PoolError};
 use rand::prelude::*;
 use std::sync::Arc;
 
-#[derive(Debug)]
+#[derive(Debug, Default, Clone)]
 pub struct System {
     pub id: String,
     pub name: String,
