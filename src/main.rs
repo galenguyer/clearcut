@@ -60,9 +60,9 @@ pub async fn main() {
     //     .await
     //     .unwrap();
 
-    // for tg in clearcut::Talkgroup::load_from_file() {
-    //     tg.save(&pg_pool).await.unwrap();
-    // }
+    for tg in clearcut::Talkgroup::load_from_file() {
+        tg.save(&pg_pool).await.unwrap();
+    }
 
     let transcription_client = match env::var("OPENAI_API_KEY") {
         Ok(api_key) => {
@@ -163,9 +163,13 @@ async fn upload(
 
         match transcription_client.transcribe(&call).await {
             Ok(transcript) => {
-                call.transcript = serde_json::to_string(&transcript).unwrap();
+                call.transcript = Some(transcript.id);
                 if let Err(e) = call.save(&pool).await {
                     log::error!("Error saving call after transcribing: {}", e);
+                    return "ERR";
+                }
+                if let Err(e) = transcript.save(&pool).await {
+                    log::error!("Error saving transcript: {}", e);
                     return "ERR";
                 }
                 log::info!("Transcribed call: {}", call.audio_file);

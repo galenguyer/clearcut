@@ -21,14 +21,20 @@ CREATE TABLE IF NOT EXISTS talkgroups (
 );
 
 CREATE TABLE IF NOT EXISTS calls (
+    audio_file TEXT NOT NULL, -- S3 key
     system_id TEXT REFERENCES systems(id),
     talkgroup_id INTEGER NOT NULL,
     start_time BIGINT NOT NULL,
     end_time BIGINT NOT NULL,
-    audio_file TEXT NOT NULL, -- S3 key
-    transcript TEXT,
+    transcript NUMERIC UNIQUE,
     FOREIGN KEY (system_id, talkgroup_id) REFERENCES talkgroups(system_id, id),
     PRIMARY KEY (system_id, talkgroup_id, start_time)
+);
+
+CREATE TABLE IF NOT EXISTS transcripts (
+    id NUMERIC PRIMARY KEY REFERENCES calls(transcript),
+    text TEXT NOT NULL,
+    parts JSONB NOT NULL
 );
 
 CREATE OR REPLACE FUNCTION update_modified_column()
