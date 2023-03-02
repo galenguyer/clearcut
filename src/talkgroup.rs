@@ -20,7 +20,7 @@ impl Talkgroup {
 
         for record in rdr.records().flatten() {
             let talkgroup = Talkgroup {
-                system_id: "id".to_string(),
+                system_id: "us.ny.monroe".to_string(),
                 id: record[0].parse::<i32>().unwrap(),
                 // Column 1 is the Hex ID
                 mode: record[2].to_string(),

@@ -23,8 +23,8 @@ CREATE TABLE IF NOT EXISTS talkgroups (
 CREATE TABLE IF NOT EXISTS calls (
     system_id TEXT REFERENCES systems(id),
     talkgroup_id INTEGER NOT NULL,
-    start_time INTEGER NOT NULL,
-    end_time INTEGER NOT NULL,
+    start_time BIGINT NOT NULL,
+    end_time BIGINT NOT NULL,
     audio_file TEXT NOT NULL, -- S3 key
     transcript TEXT,
     FOREIGN KEY (system_id, talkgroup_id) REFERENCES talkgroups(system_id, id),

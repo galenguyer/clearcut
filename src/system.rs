@@ -32,6 +32,20 @@ impl System {
         }
     }
 
+    pub async fn from_api_key(api_key: &str, pool: &Arc<Pool>) -> Result<Self, PoolError> {
+        let postgres = pool.get().await.unwrap();
+        let stmt = postgres
+            .prepare("SELECT id, name, description, api_key FROM systems WHERE api_key = $1")
+            .await?;
+        let row = postgres.query_one(&stmt, &[&api_key]).await?;
+        Ok(System {
+            id: row.get(0),
+            name: row.get(1),
+            description: row.get(2),
+            api_key: row.get(3),
+        })
+    }
+
     pub async fn save(&self, pool: &Arc<Pool>) -> Result<(), PoolError> {
         let postgres = pool.get().await.unwrap();
         let stmt = postgres
