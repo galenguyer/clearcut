@@ -4,10 +4,10 @@ use rusoto_core::RusotoError;
 use rusoto_s3::PutObjectError;
 use std::sync::Arc;
 
-use rusoto_s3::S3Client;
 use rusoto_core::ByteStream;
-use rusoto_s3::S3;
 use rusoto_s3::PutObjectRequest;
+use rusoto_s3::S3Client;
+use rusoto_s3::S3;
 
 #[derive(Debug, Default)]
 pub struct Call {
@@ -16,7 +16,7 @@ pub struct Call {
     pub start_time: i64,
     pub end_time: i64,
     pub audio_file: String,
-    pub transcription: String,
+    pub transcript: String,
     pub audio_data: Bytes,
 }
 
@@ -41,7 +41,7 @@ impl Call {
                     &self.start_time,
                     &self.end_time,
                     &self.audio_file,
-                    &self.transcription,
+                    &self.transcript,
                 ],
             )
             .await?;
@@ -49,7 +49,10 @@ impl Call {
         Ok(())
     }
 
-    pub async fn upload(&self, s3_client: &Arc<S3Client>) -> Result<(), RusotoError<PutObjectError>>{
+    pub async fn upload(
+        &self,
+        s3_client: &Arc<S3Client>,
+    ) -> Result<(), RusotoError<PutObjectError>> {
         let request = PutObjectRequest {
             bucket: String::from("radio"),
             key: self.audio_file.clone(),

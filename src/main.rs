@@ -4,6 +4,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tokio_postgres::NoTls;
 
+use clearcut::transcribe::TranscriptionClient;
+
 use axum::extract::Multipart;
 use axum::response::IntoResponse;
 use axum::Extension;
@@ -62,10 +64,19 @@ pub async fn main() {
     //     tg.save(&pg_pool).await.unwrap();
     // }
 
+    let transcription_client = match env::var("OPENAI_API_KEY") {
+        Ok(api_key) => {
+            log::info!("Using OpenAI Whisper for transcription");
+            Some(Arc::new(TranscriptionClient::new(&api_key)))
+        }
+        Err(_e) => None,
+    };
+
     let app = axum::Router::new()
         .route("/api/v1/upload", axum::routing::post(upload))
         .layer(Extension(pg_pool))
-        .layer(Extension(s3_client));
+        .layer(Extension(s3_client))
+        .layer(Extension(transcription_client));
 
     let bind_address = env::var("BIND_ADDRESS")
         .unwrap_or_else(|_| String::from("0.0.0.0:8080"))
@@ -81,6 +92,7 @@ pub async fn main() {
 async fn upload(
     Extension(pool): Extension<Arc<Pool>>,
     Extension(s3_client): Extension<Arc<S3Client>>,
+    Extension(transcription_client): Extension<Option<Arc<TranscriptionClient>>>,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
     let mut call = clearcut::Call::default();
@@ -114,7 +126,7 @@ async fn upload(
                     .parse::<i64>()
                     .unwrap();
             }
-            _ => log::warn!("Unknown field: {}", field_name),
+            _ => log::debug!("Unknown field: {}", field_name),
         }
     }
 
@@ -125,10 +137,43 @@ async fn upload(
 
     if let Err(e) = call.save(&pool).await {
         log::error!("Error saving call: {}", e);
+        return "ERR";
     }
     if let Err(e) = call.upload(&s3_client).await {
         log::error!("Error uploading call: {}", e);
+        return "ERR";
     }
+    log::info!("Saved call: {}", call.audio_file);
 
+    let talkgroup = clearcut::Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
+    if let Ok(talkgroup) = talkgroup {
+        if !talkgroup.transcribe {
+            return "OK";
+        }
+        if transcription_client.is_none() {
+            log::debug!(
+                "Call {} has transcription enabled, but no transcription client is configured",
+                call.audio_file
+            );
+            return "OK";
+        }
+
+        let transcription_client = transcription_client.unwrap();
+        log::debug!("Call {} has transcription enabled", call.audio_file);
+
+        match transcription_client.transcribe(&call).await {
+            Ok(transcript) => {
+                call.transcript = serde_json::to_string(&transcript).unwrap();
+                if let Err(e) = call.save(&pool).await {
+                    log::error!("Error saving call after transcribing: {}", e);
+                    return "ERR";
+                }
+                log::info!("Transcribed call: {}", call.audio_file);
+            }
+            Err(e) => {
+                log::error!("Error transcribing call: {e}");
+            }
+        }
+    }
     "OK"
 }

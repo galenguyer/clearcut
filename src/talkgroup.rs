@@ -36,6 +36,36 @@ impl Talkgroup {
         talkgroups
     }
 
+    pub async fn get(
+        system_id: &str,
+        talkgroup_id: i32,
+        pool: &Arc<Pool>,
+    ) -> Result<Talkgroup, PoolError> {
+        let postgres = pool.get().await.unwrap();
+
+        let stmt = postgres
+            .prepare(
+                "SELECT system_id, id, name, description, tag, category, mode, transcribe
+                FROM talkgroups
+                WHERE system_id = $1 AND id = $2",
+            )
+            .await?;
+        let row = postgres
+            .query_one(&stmt, &[&system_id, &talkgroup_id])
+            .await?;
+
+        Ok(Talkgroup {
+            system_id: row.get(0),
+            id: row.get(1),
+            name: row.get(2),
+            description: row.get(3),
+            tag: row.get(4),
+            category: row.get(5),
+            mode: row.get(6),
+            transcribe: row.get(7),
+        })
+    }
+
     pub async fn save(&self, pool: &Arc<Pool>) -> Result<(), PoolError> {
         let postgres = pool.get().await.unwrap();
 
