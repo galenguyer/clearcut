@@ -1,17 +1,13 @@
-use super::snowflake::SnowflakeGenerator;
-use super::Call;
+use crate::Call;
 use deadpool_postgres::Pool;
 use reqwest::multipart::{Form, Part};
-use rust_decimal::prelude::FromPrimitive;
-use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub struct TranscriptionClient {
     client: reqwest::Client,
     api_key: String,
-    snowflake_generator: Mutex<SnowflakeGenerator>,
 }
 
 #[allow(dead_code)]
@@ -42,7 +38,7 @@ struct TranscriptionSegment {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Transcript {
-    pub id: u64,
+    pub audio_file: String,
     pub text: String,
     pub parts: Vec<TranscriptPart>,
 }
@@ -59,12 +55,11 @@ impl TranscriptionClient {
         Self {
             client: reqwest::Client::new(),
             api_key: String::from(api_key),
-            snowflake_generator: Mutex::new(SnowflakeGenerator::new(0, 0)),
         }
     }
 
-    pub async fn transcribe(&self, call: &Call) -> anyhow::Result<Transcript> {
-        let form = Form::new()
+    pub async fn transcribe(&self, call: &Call, prompt: Option<String>) -> anyhow::Result<Transcript> {
+        let mut form = Form::new()
             .text("model", "whisper-1")
             .text("response_format", "verbose_json")
             .part(
@@ -74,6 +69,9 @@ impl TranscriptionClient {
                     .mime_str("audio/m4a")
                     .unwrap(),
             );
+        if prompt.is_some() {
+            form = form.text("prompt", prompt.unwrap());
+        }
 
         let result = self
             .client
@@ -87,10 +85,7 @@ impl TranscriptionClient {
             .await?;
 
         Ok(Transcript {
-            id: {
-                let mut generator = self.snowflake_generator.lock().unwrap();
-                dbg!(generator.generate())
-            },
+            audio_file: call.audio_file.clone(),
             text: result.text,
             parts: result
                 .segments
@@ -107,15 +102,15 @@ impl TranscriptionClient {
 }
 
 impl Transcript {
-    pub async fn save(&self, pool: &Arc<Pool>) -> anyhow::Result<u64> {
+    pub async fn save(&self, pool: &Arc<Pool>) -> anyhow::Result<()> {
         let postgres = pool.get().await?;
 
         let statement = postgres
             .prepare(
                 r"
-            INSERT INTO transcripts (id, text, parts)
+            INSERT INTO transcripts (audio_file, text, parts)
                 VALUES ($1, $2, $3)
-                ON CONFLICT (id) DO UPDATE
+                ON CONFLICT (audio_file) DO UPDATE
                     SET text = $2, parts = $3
             ",
             )
@@ -123,12 +118,12 @@ impl Transcript {
         postgres.execute(
             &statement,
             &[
-                &Decimal::from_u64(self.id).unwrap(),
+                &self.audio_file,
                 &self.text,
                 &json!(self.parts),
             ],
         ).await?;
 
-        Ok(self.id)
+        Ok(())
     }
 }

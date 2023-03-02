@@ -11,6 +11,7 @@ pub struct Talkgroup {
     pub category: String,
     pub mode: String,
     pub transcribe: bool,
+    pub prompt: Option<String>,
 }
 
 impl Talkgroup {
@@ -29,6 +30,7 @@ impl Talkgroup {
                 tag: record[5].to_string(),
                 category: record[6].to_string(),
                 transcribe: false,
+                prompt: None,
             };
             talkgroups.push(talkgroup);
         }
@@ -45,9 +47,12 @@ impl Talkgroup {
 
         let stmt = postgres
             .prepare(
-                "SELECT system_id, id, name, description, tag, category, mode, transcribe
-                FROM talkgroups
-                WHERE system_id = $1 AND id = $2",
+                r"
+                SELECT system_id, talkgroups.id, talkgroups.name, talkgroups.description, tag, category, mode, transcribe, prompt, systems.default_prompt
+                    FROM talkgroups
+                    INNER JOIN systems
+                        ON talkgroups.system_id = systems.id
+                    WHERE system_id = $1 AND talkgroups.id = $2",
             )
             .await?;
         let row = postgres
@@ -63,6 +68,7 @@ impl Talkgroup {
             category: row.get(5),
             mode: row.get(6),
             transcribe: row.get(7),
+            prompt: row.get::<usize, Option<String>>(8).or(row.get(9)) // If prompt is null, use default_prompt
         })
     }
 
@@ -71,10 +77,10 @@ impl Talkgroup {
 
         let stmt = postgres
             .prepare(
-                r"INSERT INTO talkgroups (system_id, id, name, description, tag, category, mode, transcribe)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (system_id, id) DO
+                r"INSERT INTO talkgroups (system_id, id, name, description, tag, category, mode, transcribe, prompt)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (system_id, id) DO
             UPDATE
-            SET name = $3, description = $4, tag = $5, category = $6, mode = $7, transcribe = $8"
+            SET name = $3, description = $4, tag = $5, category = $6, mode = $7, transcribe = $8, prompt = $9"
             )
             .await?;
         postgres
@@ -89,6 +95,7 @@ impl Talkgroup {
                     &self.category,
                     &self.mode,
                     &self.transcribe,
+                    &self.prompt,
                 ],
             )
             .await?;

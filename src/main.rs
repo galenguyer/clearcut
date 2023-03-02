@@ -55,10 +55,10 @@ pub async fn main() {
     let s3_client = Arc::new(rusoto_s3::S3Client::new(region));
     log::info!("Created S3 client");
 
-    // clearcut::System::new("us.ny.monroe", "Monroe County P25 Trunk", "")
-    //     .save(&pg_pool)
-    //     .await
-    //     .unwrap();
+    clearcut::System::new("us.ny.monroe", "Monroe County P25 Trunk", "")
+        .save(&pg_pool)
+        .await
+        .unwrap();
 
     for tg in clearcut::Talkgroup::load_from_file() {
         tg.save(&pg_pool).await.unwrap();
@@ -161,13 +161,8 @@ async fn upload(
         let transcription_client = transcription_client.unwrap();
         log::debug!("Call {} has transcription enabled", call.audio_file);
 
-        match transcription_client.transcribe(&call).await {
+        match transcription_client.transcribe(&call, talkgroup.prompt).await {
             Ok(transcript) => {
-                call.transcript = Some(transcript.id);
-                if let Err(e) = call.save(&pool).await {
-                    log::error!("Error saving call after transcribing: {}", e);
-                    return "ERR";
-                }
                 if let Err(e) = transcript.save(&pool).await {
                     log::error!("Error saving transcript: {}", e);
                     return "ERR";
