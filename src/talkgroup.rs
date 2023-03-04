@@ -1,7 +1,8 @@
 use deadpool_postgres::{Pool, PoolError};
 use std::sync::Arc;
+use serde::Serialize;
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Serialize)]
 pub struct Talkgroup {
     pub id: i32,
     pub system_id: String,
@@ -101,5 +102,29 @@ impl Talkgroup {
             .await?;
 
         Ok(())
+    }
+
+    pub async fn list(system_id: &str, pool: &Arc<Pool>) -> Result<Vec<Talkgroup>, PoolError> {
+        let postgres = pool.get().await.unwrap();
+        let mut talkgroups = Vec::new();
+
+        let stmt = postgres
+            .prepare(r"SELECT id, name, description, category, transcribe FROM talkgroups WHERE system_id = $1 ORDER BY id ASC")
+            .await?;
+        let rows = postgres.query(&stmt, &[&system_id]).await?;
+
+        for row in rows {
+            let talkgroup = Talkgroup {
+                system_id: system_id.to_string(),
+                id: row.get(0),
+                name: row.get(1),
+                description: row.get(2),
+                category: row.get(3),
+                transcribe: row.get(4),
+                ..Default::default()
+            };
+            talkgroups.push(talkgroup);
+        }
+        Ok(talkgroups)
     }
 }

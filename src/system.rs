@@ -1,8 +1,10 @@
 use deadpool_postgres::{Pool, PoolError};
 use rand::prelude::*;
 use std::sync::Arc;
+use serde::Serialize;
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct System {
     pub id: String,
     pub name: String,
@@ -72,5 +74,26 @@ impl System {
             )
             .await?;
         Ok(())
+    }
+
+    pub async fn list(pool: &Arc<Pool>) -> Result<Vec<System>, PoolError> {
+        let postgres = pool.get().await.unwrap();
+        let mut systems = Vec::new();
+
+        let stmt = postgres
+            .prepare(r"SELECT id, name, description FROM systems")
+            .await?;
+        let rows = postgres.query(&stmt, &[]).await?;
+
+        for row in rows {
+            let system = System {
+                id: row.get(0),
+                name: row.get(1),
+                description: row.get(2),
+                ..Default::default()
+            };
+            systems.push(system);
+        }
+        Ok(systems)
     }
 }

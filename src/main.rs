@@ -1,13 +1,12 @@
+use clearcut::snowflake::SnowflakeGenerator;
 use deadpool_postgres::{Manager, ManagerConfig, Pool};
 use std::env;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio_postgres::NoTls;
-
+use tokio::sync::broadcast;
 use clearcut::transcribe::TranscriptionClient;
-
 use axum::Extension;
-
 use rusoto_core::Region;
 
 mod api;
@@ -63,6 +62,8 @@ pub async fn main() {
     //     tg.save(&pg_pool).await.unwrap();
     // }
 
+    let snowflake_generator = Arc::new(Mutex::new(SnowflakeGenerator::new(0, 0)));
+
     let transcription_client = match env::var("OPENAI_API_KEY") {
         Ok(api_key) => {
             log::info!("Using OpenAI Whisper for transcription");
@@ -71,11 +72,19 @@ pub async fn main() {
         Err(_e) => None,
     };
 
+    let (tx, _rx) = broadcast::channel::<api::stream::Event>(16);
+    let tx = Arc::new(tx);
+
     let app = axum::Router::new()
         .route("/api/v1/upload", axum::routing::post(api::upload))
+        .route("/api/v1/stream", axum::routing::get(api::stream))
+        .route("/api/v1/systems", axum::routing::get(api::systems::list))
+        .route("/api/v1/talkgroups", axum::routing::get(api::talkgroups::list))
         .layer(Extension(pg_pool))
         .layer(Extension(s3_client))
-        .layer(Extension(transcription_client));
+        .layer(Extension(snowflake_generator))
+        .layer(Extension(transcription_client))
+        .layer(Extension(tx));
 
     let bind_address = env::var("BIND_ADDRESS")
         .unwrap_or_else(|_| String::from("0.0.0.0:8080"))

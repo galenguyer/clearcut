@@ -1,22 +1,30 @@
 use clearcut::Talkgroup;
 use deadpool_postgres::Pool;
-use std::sync::Arc;
-
+use std::sync::{Arc, Mutex};
 use clearcut::transcribe::TranscriptionClient;
-
 use axum::extract::Multipart;
 use axum::response::IntoResponse;
 use axum::Extension;
-
 use rusoto_s3::S3Client;
+use tokio::sync::broadcast;
+use crate::api::stream::*;
+use crate::SnowflakeGenerator;
 
 pub async fn upload(
     Extension(pool): Extension<Arc<Pool>>,
     Extension(s3_client): Extension<Arc<S3Client>>,
+    Extension(snowflake_generator): Extension<Arc<Mutex<SnowflakeGenerator>>>,
     Extension(transcription_client): Extension<Option<Arc<TranscriptionClient>>>,
+    Extension(event_tx): Extension<Arc<broadcast::Sender<Event>>>,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
-    let mut call = clearcut::Call::default();
+    let mut call = clearcut::Call {
+        id: {
+            let mut snowflake_generator = snowflake_generator.lock().unwrap();
+            snowflake_generator.generate()
+        },
+        ..Default::default()
+    };
 
     let mut system = None;
     while let Some(field) = multipart.next_field().await.unwrap() {
@@ -72,7 +80,17 @@ pub async fn upload(
         .as_ref()
         .map(|tg| tg.name.clone())
         .unwrap_or_else(|_| String::from("Unknown"));
-    log::info!("Saved call: {} ({}: {})", call.audio_file, system.unwrap().name, tg_name);
+    log::info!("Saved call: {} ({}: {})", call.audio_file, system.as_ref().unwrap().name, tg_name);
+    if let Err(e) = event_tx.send(Event::Upload(UploadEvent {
+        id: call.id.to_string(),
+        system_id: system.unwrap().name,
+        talkgroup: call.talkgroup,
+        start_time: call.start_time,
+        end_time: call.end_time,
+        audio_file: call.audio_file.clone(),
+    })) {
+        log::error!("Error sending upload event: {}", e);
+    }
 
     if let Ok(talkgroup) = talkgroup {
         if !talkgroup.transcribe {
@@ -94,6 +112,15 @@ pub async fn upload(
                 if let Err(e) = transcript.save(&pool).await {
                     log::error!("Error saving transcript: {}", e);
                     return "ERR";
+                }
+                if let Err(e) = event_tx.send(Event::Transcript(TranscriptEvent {
+                    call_id: call.id.to_string(),
+                    system_id: call.system_id,
+                    talkgroup: call.talkgroup,
+                    text: transcript.text,
+                    parts: transcript.parts,
+                })) {
+                    log::error!("Error sending transcript event: {}", e);
                 }
                 log::info!("Transcribed call: {}", call.audio_file);
             }

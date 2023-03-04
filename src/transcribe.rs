@@ -38,11 +38,12 @@ struct TranscriptionSegment {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Transcript {
+    pub call_id: u64,
     pub audio_file: String,
     pub text: String,
     pub parts: Vec<TranscriptPart>,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct TranscriptPart {
     pub id: i32,
     pub text: String,
@@ -85,6 +86,7 @@ impl TranscriptionClient {
             .await?;
 
         Ok(Transcript {
+            call_id: call.id,
             audio_file: call.audio_file.clone(),
             text: result.text,
             parts: result
@@ -108,16 +110,17 @@ impl Transcript {
         let statement = postgres
             .prepare(
                 r"
-            INSERT INTO transcripts (audio_file, text, parts)
-                VALUES ($1, $2, $3)
+            INSERT INTO transcripts (call_id, audio_file, text, parts)
+                VALUES ($1, $2, $3, $4)
                 ON CONFLICT (audio_file) DO UPDATE
-                    SET text = $2, parts = $3
+                    SET text = $3, parts = $4
             ",
             )
             .await?;
         postgres.execute(
             &statement,
             &[
+                &self.call_id.to_string(),
                 &self.audio_file,
                 &self.text,
                 &json!(self.parts),

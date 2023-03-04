@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS talkgroups (
 );
 
 CREATE TABLE IF NOT EXISTS calls (
+    id TEXT UNIQUE NOT NULL,
     audio_file TEXT UNIQUE NOT NULL, -- S3 key
     system_id TEXT REFERENCES systems(id),
     talkgroup_id INTEGER NOT NULL,
@@ -32,6 +33,7 @@ CREATE TABLE IF NOT EXISTS calls (
 );
 
 CREATE TABLE IF NOT EXISTS transcripts (
+    call_id TEXT REFERENCES calls(id),
     audio_file TEXT PRIMARY KEY REFERENCES calls(audio_file),
     text TEXT NOT NULL,
     parts JSONB NOT NULL

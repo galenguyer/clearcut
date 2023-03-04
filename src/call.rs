@@ -11,6 +11,7 @@ use rusoto_s3::S3;
 
 #[derive(Debug, Default)]
 pub struct Call {
+    pub id: u64,
     pub system_id: String,
     pub talkgroup: i32,
     pub start_time: i64,
@@ -25,16 +26,17 @@ impl Call {
 
         let stmt = postgres
             .prepare(
-                r"INSERT INTO calls (system_id, talkgroup_id, start_time, end_time, audio_file)
-            VALUES ($1, $2, $3, $4, $5) ON CONFLICT (system_id, talkgroup_id, start_time) DO
+                r"INSERT INTO calls (id, system_id, talkgroup_id, start_time, end_time, audio_file)
+            VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (system_id, talkgroup_id, start_time) DO
             UPDATE
-            SET end_time = $4, audio_file = $5;"
+            SET end_time = $5, audio_file = $6;"
             )
             .await?;
         postgres
             .execute(
                 &stmt,
                 &[
+                    &self.id.to_string(),
                     &self.system_id,
                     &self.talkgroup,
                     &self.start_time,
