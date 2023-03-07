@@ -1,14 +1,14 @@
-use clearcut::Talkgroup;
-use deadpool_postgres::Pool;
-use std::sync::{Arc, Mutex};
-use clearcut::transcribe::TranscriptionClient;
+use crate::api::stream::*;
+use crate::SnowflakeGenerator;
 use axum::extract::Multipart;
 use axum::response::IntoResponse;
 use axum::Extension;
+use clearcut::transcribe::TranscriptionClient;
+use clearcut::Talkgroup;
+use deadpool_postgres::Pool;
 use rusoto_s3::S3Client;
+use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
-use crate::api::stream::*;
-use crate::SnowflakeGenerator;
 
 pub async fn upload(
     Extension(pool): Extension<Arc<Pool>>,
@@ -80,7 +80,12 @@ pub async fn upload(
         .as_ref()
         .map(|tg| tg.name.clone())
         .unwrap_or_else(|_| String::from("Unknown"));
-    log::info!("Saved call: {} ({}: {})", call.audio_file, system.as_ref().unwrap().name, tg_name);
+    log::info!(
+        "Saved call: {} ({}: {})",
+        call.audio_file,
+        system.as_ref().unwrap().name,
+        tg_name
+    );
     if let Err(e) = event_tx.send(Event::Upload(UploadEvent {
         id: call.id.to_string(),
         system_id: call.system_id.clone(),
@@ -107,7 +112,10 @@ pub async fn upload(
         let transcription_client = transcription_client.unwrap();
         log::debug!("Call {} has transcription enabled", call.audio_file);
 
-        match transcription_client.transcribe(&call, talkgroup.prompt).await {
+        match transcription_client
+            .transcribe(&call, talkgroup.prompt)
+            .await
+        {
             Ok(transcript) => {
                 if let Err(e) = transcript.save(&pool).await {
                     log::error!("Error saving transcript: {}", e);

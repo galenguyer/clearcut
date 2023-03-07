@@ -1,10 +1,10 @@
+use clap::{command, Parser};
 use clearcut::{System, Talkgroup};
 use deadpool_postgres::{Manager, ManagerConfig, Pool};
 use std::env;
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio_postgres::NoTls;
-use clap::{Parser, command};
 
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
@@ -21,7 +21,7 @@ struct Cli {
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
-    if let Err(_) = env::var("RUST_LOG") {
+    if env::var("RUST_LOG").is_err() {
         env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_BIN_NAME")));
     }
     env_logger::init();
@@ -38,7 +38,10 @@ async fn main() {
     let pg_config =
         tokio_postgres::Config::from_str(&env::var("POSTGRES_URL").expect("POSTGRES_URL not set"))
             .unwrap();
-    log::debug!("POSTGRES_URL: {}", env::var("POSTGRES_URL").expect("POSTGRES_URL not set"));
+    log::debug!(
+        "POSTGRES_URL: {}",
+        env::var("POSTGRES_URL").expect("POSTGRES_URL not set")
+    );
     let mgr_config = ManagerConfig {
         recycling_method: deadpool_postgres::RecyclingMethod::Fast,
     };
@@ -55,13 +58,16 @@ async fn main() {
     }
     let systems = systems.unwrap();
 
-
     let cli = Cli::parse();
 
     if systems.iter().any(|system| system.id == cli.id) {
         log::error!("System already exists: {}", cli.id);
     } else {
-        let system = System::new(&cli.id, &cli.name.unwrap_or(cli.id.clone()), &cli.description.unwrap_or_default());
+        let system = System::new(
+            &cli.id,
+            &cli.name.unwrap_or(cli.id.clone()),
+            &cli.description.unwrap_or_default(),
+        );
         if let Err(e) = system.save(&pg_pool).await {
             log::error!("Failed to save system: {}", e);
             std::process::exit(1);

@@ -1,20 +1,20 @@
+use axum::Extension;
 use clearcut::snowflake::SnowflakeGenerator;
+use clearcut::transcribe::TranscriptionClient;
 use deadpool_postgres::{Manager, ManagerConfig, Pool};
+use rusoto_core::Region;
 use std::env;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
-use tokio_postgres::NoTls;
 use tokio::sync::broadcast;
-use clearcut::transcribe::TranscriptionClient;
-use axum::Extension;
-use rusoto_core::Region;
+use tokio_postgres::NoTls;
 
 mod api;
 
 #[tokio::main]
 pub async fn main() {
     dotenvy::dotenv().ok();
-    if let Err(_) = env::var("RUST_LOG") {
+    if env::var("RUST_LOG").is_err() {
         env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_BIN_NAME")));
     }
     env_logger::init();
@@ -73,7 +73,11 @@ pub async fn main() {
         .route("/api/v1/upload", axum::routing::post(api::upload))
         .route("/api/v1/stream", axum::routing::get(api::stream))
         .route("/api/v1/systems", axum::routing::get(api::systems::list))
-        .route("/api/v1/talkgroups", axum::routing::get(api::talkgroups::list))
+        .route(
+            "/api/v1/talkgroups",
+            axum::routing::get(api::talkgroups::list),
+        )
+        .route("/api/v1/calls", axum::routing::get(api::calls::list))
         .layer(Extension(pg_pool))
         .layer(Extension(s3_client))
         .layer(Extension(snowflake_generator))

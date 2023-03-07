@@ -37,6 +37,7 @@ struct TranscriptionSegment {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Transcript {
     pub call_id: u64,
     pub audio_file: String,
@@ -44,6 +45,7 @@ pub struct Transcript {
     pub parts: Vec<TranscriptPart>,
 }
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct TranscriptPart {
     pub id: i32,
     pub text: String,
@@ -59,7 +61,11 @@ impl TranscriptionClient {
         }
     }
 
-    pub async fn transcribe(&self, call: &Call, prompt: Option<String>) -> anyhow::Result<Transcript> {
+    pub async fn transcribe(
+        &self,
+        call: &Call,
+        prompt: Option<String>,
+    ) -> anyhow::Result<Transcript> {
         let mut form = Form::new()
             .text("model", "whisper-1")
             .text("response_format", "verbose_json")
@@ -117,15 +123,17 @@ impl Transcript {
             ",
             )
             .await?;
-        postgres.execute(
-            &statement,
-            &[
-                &self.call_id.to_string(),
-                &self.audio_file,
-                &self.text,
-                &json!(self.parts),
-            ],
-        ).await?;
+        postgres
+            .execute(
+                &statement,
+                &[
+                    &self.call_id.to_string(),
+                    &self.audio_file,
+                    &self.text,
+                    &json!(self.parts),
+                ],
+            )
+            .await?;
 
         Ok(())
     }

@@ -1,7 +1,7 @@
 use deadpool_postgres::{Pool, PoolError};
 use rand::prelude::*;
-use std::sync::Arc;
 use serde::Serialize;
+use std::sync::Arc;
 
 #[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

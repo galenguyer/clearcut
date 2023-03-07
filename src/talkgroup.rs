@@ -1,8 +1,9 @@
 use deadpool_postgres::{Pool, PoolError};
-use std::sync::Arc;
 use serde::Serialize;
+use std::sync::Arc;
 
 #[derive(Debug, Default, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Talkgroup {
     pub id: i32,
     pub system_id: String,
@@ -69,7 +70,7 @@ impl Talkgroup {
             category: row.get(5),
             mode: row.get(6),
             transcribe: row.get(7),
-            prompt: row.get::<usize, Option<String>>(8).or(row.get(9)) // If prompt is null, use default_prompt
+            prompt: row.get::<usize, Option<String>>(8).or(row.get(9)), // If prompt is null, use default_prompt
         })
     }
 

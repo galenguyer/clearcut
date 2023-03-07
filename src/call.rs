@@ -1,5 +1,6 @@
 use bytes::Bytes;
 use deadpool_postgres::{Pool, PoolError};
+use serde::Serialize;
 use std::sync::Arc;
 
 use rusoto_core::ByteStream;
@@ -9,7 +10,8 @@ use rusoto_s3::PutObjectRequest;
 use rusoto_s3::S3Client;
 use rusoto_s3::S3;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Call {
     pub id: u64,
     pub system_id: String,
@@ -17,6 +19,7 @@ pub struct Call {
     pub start_time: i64,
     pub end_time: i64,
     pub audio_file: String,
+    #[serde(skip)]
     pub audio_data: Bytes,
 }
 
@@ -29,7 +32,7 @@ impl Call {
                 r"INSERT INTO calls (id, system_id, talkgroup_id, start_time, end_time, audio_file)
             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (system_id, talkgroup_id, start_time) DO
             UPDATE
-            SET end_time = $5, audio_file = $6;"
+            SET end_time = $5, audio_file = $6;",
             )
             .await?;
         postgres
@@ -64,5 +67,37 @@ impl Call {
         let _obj = s3_client.put_object(request).await?;
 
         Ok(())
+    }
+
+    pub async fn list(system_id: &str, talkgroup_id: i32, pool: &Arc<Pool>) -> Vec<Call> {
+        let postgres = pool.get().await.unwrap();
+
+        let stmt = postgres
+            .prepare(
+                r"
+                SELECT id, audio_file, start_time, end_time
+                    FROM calls
+                WHERE system_id = $1 AND talkgroup_id = $2
+                ORDER BY start_time DESC
+                LIMIT 50",
+            )
+            .await
+            .unwrap();
+        let rows = postgres
+            .query(&stmt, &[&system_id, &talkgroup_id])
+            .await
+            .unwrap();
+
+        rows.iter()
+            .map(|row| Call {
+                id: row.get::<usize, String>(0).parse().unwrap(),
+                system_id: system_id.to_string(),
+                talkgroup: talkgroup_id,
+                audio_file: row.get(1),
+                start_time: row.get(2),
+                end_time: row.get(3),
+                audio_data: Bytes::new(),
+            })
+            .collect()
     }
 }

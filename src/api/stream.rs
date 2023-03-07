@@ -1,11 +1,11 @@
-use axum::response::sse::{Sse, Event as SseEvent};
-use axum::{response::IntoResponse, Extension};
-use serde::Serialize;
-use std::sync::Arc;
-use std::collections::HashMap;
 use axum::extract::Query;
-use tokio::sync::broadcast;
+use axum::response::sse::{Event as SseEvent, Sse};
+use axum::{response::IntoResponse, Extension};
 use clearcut::transcribe::TranscriptPart;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::broadcast;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,7 +67,8 @@ impl EventExt for TranscriptEvent {
     }
 }
 
-pub async fn stream(Query(params): Query<HashMap<String, String>>,
+pub async fn stream(
+    Query(params): Query<HashMap<String, String>>,
     Extension(event_tx): Extension<Arc<broadcast::Sender<Event>>>,
 ) -> impl IntoResponse {
     struct Guard {}
