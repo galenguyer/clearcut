@@ -15,5 +15,20 @@ services:
         source: postgres
         target: /var/lib/postgresql/data/pgdata
 
+  clearcut:
+    build: .
+    environment:
+      - "POSTGRES_URL=postgres://clearcut:${POSTGRES_PASSWORD}@postgres:5432/clearcut"
+      - "S3_URL=${S3_URL}"
+      - "S3_REGION=${S3_REGION}"
+      - "OPENAI_API_KEY=${OPENAI_API_KEY}"
+    ports:
+      - 127.0.0.1:8080:8080
+    volumes:
+      - type: bind
+        source: ~/.aws
+        target: /root/.aws
+        read_only: true
+
 volumes:
   postgres:
