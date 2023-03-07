@@ -2,6 +2,8 @@ use axum::response::sse::{Sse, Event as SseEvent};
 use axum::{response::IntoResponse, Extension};
 use serde::Serialize;
 use std::sync::Arc;
+use std::collections::HashMap;
+use axum::extract::Query;
 use tokio::sync::broadcast;
 use clearcut::transcribe::TranscriptPart;
 
@@ -31,7 +33,41 @@ pub struct TranscriptEvent {
     pub parts: Vec<TranscriptPart>,
 }
 
-pub async fn stream(
+trait EventExt {
+    fn should_send(&self, system: &Option<String>, talkgroup: &Option<i32>) -> bool;
+}
+impl EventExt for UploadEvent {
+    fn should_send(&self, system: &Option<String>, talkgroup: &Option<i32>) -> bool {
+        if let Some(system) = system {
+            if &self.system_id != system {
+                return false;
+            }
+        }
+        if let Some(talkgroup) = talkgroup {
+            if self.talkgroup != *talkgroup {
+                return false;
+            }
+        }
+        true
+    }
+}
+impl EventExt for TranscriptEvent {
+    fn should_send(&self, system: &Option<String>, talkgroup: &Option<i32>) -> bool {
+        if let Some(system) = system {
+            if &self.system_id != system {
+                return false;
+            }
+        }
+        if let Some(talkgroup) = talkgroup {
+            if self.talkgroup != *talkgroup {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub async fn stream(Query(params): Query<HashMap<String, String>>,
     Extension(event_tx): Extension<Arc<broadcast::Sender<Event>>>,
 ) -> impl IntoResponse {
     struct Guard {}
@@ -42,13 +78,24 @@ pub async fn stream(
         }
     }
 
+    let system = params.get("system").map(|s| s.to_string());
+    let talkgroup = params.get("talkgroup").map(|s| s.parse::<i32>().unwrap());
+
     let stream = async_stream::stream! {
         let _guard = Guard {};
         let mut rx = event_tx.subscribe();
         while let Ok(event) = rx.recv().await {
-            match event {
-                Event::Upload(_) => yield SseEvent::default().json_data(event),
-                Event::Transcript(_) => yield SseEvent::default().json_data(event),
+            match &event {
+                Event::Upload(e) => {
+                    if e.should_send(&system, &talkgroup) {
+                        yield SseEvent::default().json_data(event);
+                    }
+                },
+                Event::Transcript(e) => {
+                    if e.should_send(&system, &talkgroup) {
+                        yield SseEvent::default().json_data(event)
+                    }
+                },
             }
         }
     };
