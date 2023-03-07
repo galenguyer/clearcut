@@ -54,7 +54,7 @@ impl Call {
         s3_client: &Arc<S3Client>,
     ) -> Result<(), RusotoError<PutObjectError>> {
         let request = PutObjectRequest {
-            bucket: String::from("radio"),
+            bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
             key: self.audio_file.clone(),
             body: Some(ByteStream::from(self.audio_data.to_vec())),
             acl: Some(String::from("public-read")),
