@@ -61,7 +61,7 @@ pub async fn upload(
     }
 
     call.audio_file = format!(
-        "audio/{0}-{1}-{2}.m4a",
+        "audio/{0}/{1}/{0}-{1}-{2}.m4a",
         call.system_id, call.talkgroup, call.start_time
     );
 
@@ -83,7 +83,7 @@ pub async fn upload(
     log::info!("Saved call: {} ({}: {})", call.audio_file, system.as_ref().unwrap().name, tg_name);
     if let Err(e) = event_tx.send(Event::Upload(UploadEvent {
         id: call.id.to_string(),
-        system_id: system.unwrap().name,
+        system_id: call.system_id.clone(),
         talkgroup: call.talkgroup,
         start_time: call.start_time,
         end_time: call.end_time,

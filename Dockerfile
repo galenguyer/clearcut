@@ -9,7 +9,8 @@ RUN cargo build --release
 COPY . /src/
 RUN touch src/main.rs && cargo build --release
 
-FROM debian:bullseye-slim
+FROM debian:bullseye
+RUN apt update && apt install ca-certificates -y
 COPY --from=builder /src/target/release/clearcut /app/
 COPY --from=builder /src/target/release/import /app/clearcut-import
 WORKDIR /app/
