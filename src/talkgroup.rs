@@ -16,13 +16,13 @@ pub struct Talkgroup {
 }
 
 impl Talkgroup {
-    pub fn load_from_file() -> Vec<Talkgroup> {
+    pub fn load_from_file(file_name: &str, system_id: &str) -> Vec<Talkgroup> {
         let mut talkgroups = Vec::new();
-        let mut rdr = csv::Reader::from_path("talkgroups.csv").unwrap();
+        let mut rdr = csv::Reader::from_path(file_name).unwrap();
 
         for record in rdr.records().flatten() {
             let talkgroup = Talkgroup {
-                system_id: "us.ny.monroe".to_string(),
+                system_id: system_id.to_string(),
                 id: record[0].parse::<i32>().unwrap(),
                 // Column 1 is the Hex ID
                 mode: record[2].to_string(),

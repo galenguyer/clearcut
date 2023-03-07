@@ -19,6 +19,7 @@ axum = { version = "0.6.9", features = ["multipart", "tokio"] }
 axum-macros = "0.3.4"
 bs58 = "0.4.0"
 bytes = "1.4.0"
+clap = { version = "4.1.8", features = ["cargo", "derive"] }
 csv = "1.2.0"
 deadpool-postgres = "0.10.5"
 dotenvy = "0.15.6"

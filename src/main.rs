@@ -14,6 +14,9 @@ mod api;
 #[tokio::main]
 pub async fn main() {
     dotenvy::dotenv().ok();
+    if let Err(_) = env::var("RUST_LOG") {
+        env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_BIN_NAME")));
+    }
     env_logger::init();
 
     log::info!("Starting Clearcut v{}", env!("CARGO_PKG_VERSION"));
@@ -52,15 +55,6 @@ pub async fn main() {
     };
     let s3_client = Arc::new(rusoto_s3::S3Client::new(region));
     log::info!("Created S3 client");
-
-    // clearcut::System::new("us.ny.monroe", "Monroe County P25 Trunk", "")
-    //     .save(&pg_pool)
-    //     .await
-    //     .unwrap();
-
-    // for tg in clearcut::Talkgroup::load_from_file() {
-    //     tg.save(&pg_pool).await.unwrap();
-    // }
 
     let snowflake_generator = Arc::new(Mutex::new(SnowflakeGenerator::new(0, 0)));
 
