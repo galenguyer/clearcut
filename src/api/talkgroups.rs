@@ -1,6 +1,7 @@
 use axum::extract::Query;
 use axum::response::IntoResponse;
 use axum::Extension;
+use clearcut::Talkgroup;
 use deadpool_postgres::Pool;
 use serde_json::json;
 use std::collections::HashMap;
@@ -11,8 +12,10 @@ pub async fn list(
     Extension(pool): Extension<Arc<Pool>>,
 ) -> impl IntoResponse {
     let system = params.get("system");
+    let active_only = params.get("active").map(|s| s.to_lowercase() == "true").unwrap_or(false);
+
     if let Some(system) = system {
-        let systems = clearcut::Talkgroup::list(system, &pool).await.unwrap();
+        let systems = Talkgroup::list(system, active_only, &pool).await.unwrap();
         axum::response::Json(json!(systems))
     } else {
         axum::response::Json(json!("No system provided"))

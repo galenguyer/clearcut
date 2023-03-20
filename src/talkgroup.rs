@@ -6,6 +6,7 @@ use std::sync::Arc;
 #[serde(rename_all = "camelCase")]
 pub struct Talkgroup {
     pub id: i32,
+    #[serde(skip_serializing)]
     pub system_id: String,
     pub name: String,
     pub description: String,
@@ -13,6 +14,7 @@ pub struct Talkgroup {
     pub category: String,
     pub mode: String,
     pub transcribe: bool,
+    #[serde(skip_serializing)]
     pub prompt: Option<String>,
 }
 
@@ -105,13 +107,39 @@ impl Talkgroup {
         Ok(())
     }
 
-    pub async fn list(system_id: &str, pool: &Arc<Pool>) -> Result<Vec<Talkgroup>, PoolError> {
+    pub async fn list(
+        system_id: &str,
+        active_only: bool,
+        pool: &Arc<Pool>,
+    ) -> Result<Vec<Talkgroup>, PoolError> {
         let postgres = pool.get().await.unwrap();
         let mut talkgroups = Vec::new();
 
-        let stmt = postgres
-            .prepare(r"SELECT id, name, description, category, transcribe FROM talkgroups WHERE system_id = $1 ORDER BY id ASC")
-            .await?;
+        let stmt = if active_only {
+            postgres
+                .prepare(
+                    r"
+                    SELECT id, name, description, category, transcribe
+                        FROM talkgroups
+                    WHERE system_id = $1
+                        AND last_seen > now() - interval '1 day'
+                    ORDER BY id ASC
+                    ",
+                )
+                .await?
+        } else {
+            postgres
+                .prepare(
+                    r"
+                    SELECT id, name, description, category, transcribe
+                        FROM talkgroups
+                    WHERE system_id = $1
+                    ORDER BY id ASC
+                    ",
+                )
+                .await?
+        };
+
         let rows = postgres.query(&stmt, &[&system_id]).await?;
 
         for row in rows {
