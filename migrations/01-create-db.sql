@@ -22,6 +22,20 @@ CREATE TABLE IF NOT EXISTS talkgroups (
     PRIMARY KEY (system_id, id)
 );
 
+CREATE TABLE IF NOT EXISTS groups (
+    id TEXT PRIMARY KEY, -- UUID
+    system_id TEXT REFERENCES systems(id),
+    name TEXT NOT NULL,
+    description TEXT,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
+    modified_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')
+);
+CREATE TABLE IF NOT EXISTS group_memberships (
+    group_id TEXT REFERENCES groups(id),
+    talkgroup_id INTEGER,
+    PRIMARY KEY (group_id, talkgroup_id)
+);
+
 CREATE TABLE IF NOT EXISTS calls (
     id TEXT UNIQUE NOT NULL,
     audio_file TEXT UNIQUE NOT NULL, -- S3 key
@@ -48,3 +62,12 @@ END;
 $$ language 'plpgsql';
 
 CREATE OR REPLACE TRIGGER update_systems_modtime BEFORE UPDATE ON systems FOR EACH ROW EXECUTE PROCEDURE update_modified_column();
+
+CREATE OR REPLACE FUNCTION update_last_seen()
+RETURN TRIGGER AS $$
+BEGIN
+    UPDATE talkgroups SET last_seen = now() AT TIME ZONE 'UTC' WHERE system_id = NEW.system_id AND id = NEW.talkgroup_id;
+    RETURN NEW;
+END;
+$$ language 'plpgsql';
+CREATE OR REPLACE TRIGGER update_talkgroups_last_seen AFTER INSERT ON calls FOR EACH ROW EXECUTE PROCEDURE update_last_seen();
