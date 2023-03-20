@@ -19,6 +19,7 @@ pub struct Call {
     pub start_time: i64,
     pub end_time: i64,
     pub audio_file: String,
+    pub transcript: Option<String>,
     #[serde(skip)]
     pub audio_data: Bytes,
 }
@@ -60,7 +61,9 @@ impl Call {
             bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
             key: self.audio_file.clone(),
             body: Some(ByteStream::from(self.audio_data.to_vec())),
+            content_type: Some(new_mime_guess::from_path(&self.audio_file).first_or_octet_stream().to_string()),
             acl: Some(String::from("public-read")),
+            expires: None,
             ..Default::default()
         };
 
@@ -75,10 +78,12 @@ impl Call {
         let stmt = postgres
             .prepare(
                 r"
-                SELECT id, audio_file, start_time, end_time
+                SELECT calls.id, calls.audio_file, calls.start_time, calls.end_time, transcripts.text
                     FROM calls
+                LEFT OUTER JOIN transcripts
+                    ON calls.id = transcripts.call_id
                 WHERE system_id = $1 AND talkgroup_id = $2
-                ORDER BY start_time DESC
+                ORDER BY calls.start_time DESC
                 LIMIT 50",
             )
             .await
@@ -96,6 +101,7 @@ impl Call {
                 audio_file: row.get(1),
                 start_time: row.get(2),
                 end_time: row.get(3),
+                transcript: row.get(4),
                 audio_data: Bytes::new(),
             })
             .collect()
