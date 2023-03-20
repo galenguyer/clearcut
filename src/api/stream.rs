@@ -1,8 +1,8 @@
 use axum::extract::Query;
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::{response::IntoResponse, Extension};
-use clearcut::transcribe::TranscriptPart;
 use clearcut::extractors::ClientIp;
+use clearcut::transcribe::TranscriptPart;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -75,21 +75,49 @@ pub async fn stream(
     ClientIp(client_ip): ClientIp,
 ) -> impl IntoResponse {
     struct Guard {
-        client_ip: Option<IpAddr>
+        client_ip: Option<IpAddr>,
+        system: String,
+        talkgroup: String,
     }
 
     impl Drop for Guard {
         fn drop(&mut self) {
-            log::info!("stream closed: {:?}", self.client_ip.unwrap());
+            log::info!(
+                "stream closed: ip={} system={} talkgroup={}",
+                self.client_ip.unwrap(),
+                self.system,
+                self.talkgroup
+            );
         }
     }
 
     let system = params.get("system").map(|s| s.to_string());
     let talkgroup = params.get("talkgroup").map(|s| s.parse::<i32>().unwrap());
 
+    log::info!(
+        "stream opened: ip={} system={} talkgroup={}",
+        client_ip.unwrap(),
+        match system.as_ref() {
+            Some(system) => system.to_string(),
+            None => String::from("null"),
+        },
+        match talkgroup.as_ref() {
+            Some(talkgroup) => talkgroup.to_string(),
+            None => String::from("null"),
+        }
+    );
+
     let stream = async_stream::stream! {
         let _guard = Guard {
-            client_ip
+            client_ip,
+            system: match system.as_ref() {
+                Some(system) => system.to_string(),
+                None => String::from("null"),
+            },
+            talkgroup: match talkgroup.as_ref() {
+                Some(talkgroup) => talkgroup.to_string(),
+                None => String::from("null"),
+            }
         };
         let mut rx = event_tx.subscribe();
         while let Ok(event) = rx.recv().await {
@@ -108,6 +136,5 @@ pub async fn stream(
         }
     };
 
-    log::info!("stream opened: {:?}", client_ip.unwrap());
     Sse::new(stream)
 }

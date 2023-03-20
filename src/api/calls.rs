@@ -2,6 +2,7 @@ use axum::extract::Query;
 use axum::response::IntoResponse;
 use axum::response::Json;
 use axum::Extension;
+use clearcut::extractors::ClientIp;
 use deadpool_postgres::Pool;
 use serde_json::json;
 use std::collections::HashMap;
@@ -10,6 +11,7 @@ use std::sync::Arc;
 pub async fn list(
     Query(params): Query<HashMap<String, String>>,
     Extension(pool): Extension<Arc<Pool>>,
+    ClientIp(client_ip): ClientIp,
 ) -> impl IntoResponse {
     let system = params.get("system");
     if system.is_none() {
@@ -22,7 +24,12 @@ pub async fn list(
     let system = system.unwrap();
     let talkgroup = talkgroup.unwrap();
 
-    log::info!("list calls: system={} talkgroup={}", system, talkgroup);
+    log::info!(
+        "list calls: ip={} system={} talkgroup={}",
+        client_ip.unwrap(),
+        system,
+        talkgroup
+    );
 
     let calls = clearcut::Call::list(system, talkgroup, &pool).await;
 

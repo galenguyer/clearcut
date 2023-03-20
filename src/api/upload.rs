@@ -3,8 +3,8 @@ use crate::SnowflakeGenerator;
 use axum::extract::Multipart;
 use axum::response::IntoResponse;
 use axum::Extension;
-use clearcut::transcribe::TranscriptionClient;
 use clearcut::Talkgroup;
+use clearcut::{extractors::ClientIp, transcribe::TranscriptionClient};
 use deadpool_postgres::Pool;
 use rusoto_s3::S3Client;
 use std::sync::{Arc, Mutex};
@@ -16,6 +16,7 @@ pub async fn upload(
     Extension(snowflake_generator): Extension<Arc<Mutex<SnowflakeGenerator>>>,
     Extension(transcription_client): Extension<Option<Arc<TranscriptionClient>>>,
     Extension(event_tx): Extension<Arc<broadcast::Sender<Event>>>,
+    ClientIp(client_ip): ClientIp,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
     let mut call = clearcut::Call {
@@ -26,7 +27,8 @@ pub async fn upload(
         ..Default::default()
     };
 
-    let mut system = None;
+    log::info!("upload: ip={}", client_ip.unwrap());
+
     while let Some(field) = multipart.next_field().await.unwrap() {
         let field_name = field.name().unwrap().to_string();
         let field_data = field.bytes().await.unwrap();
@@ -35,8 +37,8 @@ pub async fn upload(
             "call" => call.audio_data = field_data,
             "api_key" => {
                 let key = String::from_utf8(field_data.to_vec()).unwrap();
-                system = Some(clearcut::System::from_api_key(&key, &pool).await.unwrap());
-                call.system_id = system.clone().unwrap().id;
+                let system = clearcut::System::from_api_key(&key, &pool).await.unwrap();
+                call.system_id = system.id;
             }
             "talkgroup_num" => {
                 call.talkgroup = String::from_utf8(field_data.to_vec())
@@ -56,7 +58,11 @@ pub async fn upload(
                     .parse::<i64>()
                     .unwrap();
             }
-            _ => log::debug!("Unknown field: {}", field_name),
+            _ => log::debug!(
+                "unknown upload field: ip={} name={}",
+                client_ip.unwrap(),
+                field_name
+            ),
         }
     }
 
@@ -66,27 +72,24 @@ pub async fn upload(
     );
 
     if let Err(e) = call.save(&pool).await {
-        log::error!("Error saving call: {}", e);
+        log::error!("error saving call: msg={}", e);
         return "ERR";
     }
     if let Err(e) = call.upload(&s3_client).await {
-        log::error!("Error uploading call: {}", e);
+        log::error!("error uploading call: msg={}", e);
         return "ERR";
     }
 
     let talkgroup = Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
 
-    let tg_name = talkgroup
-        .as_ref()
-        .map(|tg| tg.name.clone())
-        .unwrap_or_else(|_| String::from("Unknown"));
     log::info!(
-        "Saved call: {} ({}: {})",
+        "saved call: id={} file={} system={} talkgroup={}",
+        call.id,
         call.audio_file,
-        system.as_ref().unwrap().name,
-        tg_name
+        call.system_id,
+        call.talkgroup
     );
-    if let Err(e) = event_tx.send(Event::Upload(UploadEvent {
+    match event_tx.send(Event::Upload(UploadEvent {
         id: call.id.to_string(),
         system_id: call.system_id.clone(),
         talkgroup: call.talkgroup,
@@ -94,7 +97,10 @@ pub async fn upload(
         end_time: call.end_time,
         audio_file: call.audio_file.clone(),
     })) {
-        log::error!("Error sending upload event: {}", e);
+        Ok(rcount) => {
+            log::info!("sent upload event: id={} receivers={}", call.id, rcount - 1)
+        }
+        Err(e) => log::error!("error sending upload event: id={} msg={}", call.id, e),
     }
 
     if let Ok(talkgroup) = talkgroup {
@@ -102,15 +108,11 @@ pub async fn upload(
             return "OK";
         }
         if transcription_client.is_none() {
-            log::debug!(
-                "Call {} has transcription enabled, but no transcription client is configured",
-                call.audio_file
-            );
             return "OK";
         }
 
         let transcription_client = transcription_client.unwrap();
-        log::debug!("Call {} has transcription enabled", call.audio_file);
+        log::debug!("starting transcription: id={}", call.id);
 
         match transcription_client
             .transcribe(&call, talkgroup.prompt)
@@ -118,22 +120,31 @@ pub async fn upload(
         {
             Ok(transcript) => {
                 if let Err(e) = transcript.save(&pool).await {
-                    log::error!("Error saving transcript: {}", e);
+                    log::error!("error saving transcript: id={} msg={}", call.id, e);
                     return "ERR";
                 }
-                if let Err(e) = event_tx.send(Event::Transcript(TranscriptEvent {
+                match event_tx.send(Event::Transcript(TranscriptEvent {
                     call_id: call.id.to_string(),
                     system_id: call.system_id,
                     talkgroup: call.talkgroup,
                     text: transcript.text,
                     parts: transcript.parts,
                 })) {
-                    log::error!("Error sending transcript event: {}", e);
+                    Ok(rcount) => {
+                        log::info!(
+                            "sent transcript event: id={} receivers={}",
+                            call.id,
+                            rcount - 1
+                        )
+                    }
+                    Err(e) => {
+                        log::error!("error sending transcript event: id={} msg={}", call.id, e)
+                    }
                 }
-                log::info!("Transcribed call: {}", call.audio_file);
+                log::info!("transcribed call: id={}", call.id);
             }
             Err(e) => {
-                log::error!("Error transcribing call: {e}");
+                log::error!("error transcribing call: id={} msg={e}", call.id);
             }
         }
     }

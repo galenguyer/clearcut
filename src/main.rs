@@ -4,11 +4,11 @@ use clearcut::transcribe::TranscriptionClient;
 use deadpool_postgres::{Manager, ManagerConfig, Pool};
 use rusoto_core::Region;
 use std::env;
+use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use tokio_postgres::NoTls;
-use std::net::SocketAddr;
 
 mod api;
 

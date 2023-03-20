@@ -6,12 +6,10 @@ use axum::http::{HeaderMap, StatusCode};
 use std::net::IpAddr;
 use std::net::SocketAddr;
 
-
 pub struct ClientIp(pub Option<IpAddr>);
 
 #[async_trait]
-impl<S: Send + Sync> FromRequestParts<S> for ClientIp
-{
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = (StatusCode, &'static str);
 
     async fn from_request_parts(req: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {

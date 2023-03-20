@@ -1,8 +1,8 @@
 use bytes::Bytes;
 use deadpool_postgres::{Pool, PoolError};
 use serde::Serialize;
-use tokio_postgres::types::Json;
 use std::sync::Arc;
+use tokio_postgres::types::Json;
 
 use rusoto_core::ByteStream;
 use rusoto_core::RusotoError;
@@ -65,7 +65,11 @@ impl Call {
             bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
             key: self.audio_file.clone(),
             body: Some(ByteStream::from(self.audio_data.to_vec())),
-            content_type: Some(new_mime_guess::from_path(&self.audio_file).first_or_octet_stream().to_string()),
+            content_type: Some(
+                new_mime_guess::from_path(&self.audio_file)
+                    .first_or_octet_stream()
+                    .to_string(),
+            ),
             acl: Some(String::from("public-read")),
             expires: None,
             ..Default::default()
@@ -105,15 +109,12 @@ impl Call {
                 audio_file: row.get(1),
                 start_time: row.get(2),
                 end_time: row.get(3),
-                transcript: match row.get::<usize, Option<String>>(4) {
-                    Some(text) => Some(Transcript {
-                        call_id: row.get::<usize, String>(0).parse().unwrap(),
-                        audio_file: row.get(1),
-                        text,
-                        parts: row.get::<usize, Json<Vec<TranscriptPart>>>(5).0,
-                    }),
-                    None => None,
-                },
+                transcript: row.get::<usize, Option<String>>(4).map(|text| Transcript {
+                    call_id: row.get::<usize, String>(0).parse().unwrap(),
+                    audio_file: row.get(1),
+                    text,
+                    parts: row.get::<usize, Json<Vec<TranscriptPart>>>(5).0,
+                }),
                 audio_data: Bytes::new(),
             })
             .collect()
