@@ -27,7 +27,7 @@ pub async fn upload(
         ..Default::default()
     };
 
-    log::info!("upload: ip={}", client_ip.unwrap());
+    log::debug!("upload: ip={}", client_ip.unwrap());
 
     while let Some(field) = multipart.next_field().await.unwrap() {
         let field_name = field.name().unwrap().to_string();
@@ -82,7 +82,7 @@ pub async fn upload(
 
     let talkgroup = Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
 
-    log::info!(
+    log::debug!(
         "saved call: id={} file={} system={} talkgroup={}",
         call.id,
         call.audio_file,
@@ -98,16 +98,18 @@ pub async fn upload(
         audio_file: call.audio_file.clone(),
     })) {
         Ok(rcount) => {
-            log::info!("sent upload event: id={} receivers={}", call.id, rcount - 1)
+            log::debug!("sent upload event: id={} receivers={}", call.id, rcount - 1)
         }
         Err(e) => log::error!("error sending upload event: id={} msg={}", call.id, e),
     }
 
     if let Ok(talkgroup) = talkgroup {
         if !talkgroup.transcribe {
+            log::info!("processed call: id={} system={} talkgroup={}", call.id, call.system_id, call.talkgroup);
             return "OK";
         }
         if transcription_client.is_none() {
+            log::info!("processed call: id={} system={} talkgroup={}", call.id, call.system_id, call.talkgroup);
             return "OK";
         }
 
@@ -119,19 +121,20 @@ pub async fn upload(
             .await
         {
             Ok(transcript) => {
+                log::debug!("transcribed call: id={}", call.id);
                 if let Err(e) = transcript.save(&pool).await {
                     log::error!("error saving transcript: id={} msg={}", call.id, e);
                     return "ERR";
                 }
                 match event_tx.send(Event::Transcript(TranscriptEvent {
                     call_id: call.id.to_string(),
-                    system_id: call.system_id,
+                    system_id: call.system_id.clone(),
                     talkgroup: call.talkgroup,
                     text: transcript.text,
                     parts: transcript.parts,
                 })) {
                     Ok(rcount) => {
-                        log::info!(
+                        log::debug!(
                             "sent transcript event: id={} receivers={}",
                             call.id,
                             rcount - 1
@@ -141,12 +144,12 @@ pub async fn upload(
                         log::error!("error sending transcript event: id={} msg={}", call.id, e)
                     }
                 }
-                log::info!("transcribed call: id={}", call.id);
             }
             Err(e) => {
                 log::error!("error transcribing call: id={} msg={e}", call.id);
             }
         }
     }
+    log::info!("processed call: id={} system={} talkgroup={}", call.id, call.system_id, call.talkgroup);
     "OK"
 }

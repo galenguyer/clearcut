@@ -82,7 +82,7 @@ pub async fn stream(
 
     impl Drop for Guard {
         fn drop(&mut self) {
-            log::info!(
+            log::debug!(
                 "stream closed: ip={} system={} talkgroup={}",
                 self.client_ip.unwrap(),
                 self.system,
@@ -94,7 +94,7 @@ pub async fn stream(
     let system = params.get("system").map(|s| s.to_string());
     let talkgroup = params.get("talkgroup").map(|s| s.parse::<i32>().unwrap());
 
-    log::info!(
+    log::debug!(
         "stream opened: ip={} system={} talkgroup={}",
         client_ip.unwrap(),
         match system.as_ref() {

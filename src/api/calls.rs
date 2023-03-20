@@ -24,7 +24,7 @@ pub async fn list(
     let system = system.unwrap();
     let talkgroup = talkgroup.unwrap();
 
-    log::info!(
+    log::debug!(
         "list calls: ip={} system={} talkgroup={}",
         client_ip.unwrap(),
         system,

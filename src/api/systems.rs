@@ -7,7 +7,7 @@ pub async fn list(
     Extension(pool): Extension<Arc<Pool>>,
     ClientIp(client_ip): ClientIp,
 ) -> impl IntoResponse {
-    log::info!("list systems: ip={}", client_ip.unwrap());
+    log::debug!("list systems: ip={}", client_ip.unwrap());
 
     let systems = clearcut::System::list(&pool).await.unwrap();
     axum::response::Json(systems)

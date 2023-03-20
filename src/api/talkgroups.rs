@@ -20,7 +20,7 @@ pub async fn list(
         .unwrap_or(false);
 
     if let Some(system) = system {
-        log::info!(
+        log::debug!(
             "list talkgroups: ip={} system={} active={}",
             client_ip.unwrap(),
             system,

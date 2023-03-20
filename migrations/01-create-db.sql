@@ -64,7 +64,7 @@ $$ language 'plpgsql';
 CREATE OR REPLACE TRIGGER update_systems_modtime BEFORE UPDATE ON systems FOR EACH ROW EXECUTE PROCEDURE update_modified_column();
 
 CREATE OR REPLACE FUNCTION update_last_seen()
-RETURN TRIGGER AS $$
+RETURNS TRIGGER AS $$
 BEGIN
     UPDATE talkgroups SET last_seen = now() AT TIME ZONE 'UTC' WHERE system_id = NEW.system_id AND id = NEW.talkgroup_id;
     RETURN NEW;
