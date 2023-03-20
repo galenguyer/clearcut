@@ -7,3 +7,5 @@ pub use talkgroup::Talkgroup;
 pub mod call;
 pub use call::Call;
 pub mod transcribe;
+
+pub mod extractors;

@@ -8,6 +8,7 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use tokio_postgres::NoTls;
+use std::net::SocketAddr;
 
 mod api;
 
@@ -90,7 +91,7 @@ pub async fn main() {
         .unwrap();
     log::info!("Binding to {}", bind_address);
     axum::Server::bind(&bind_address)
-        .serve(app.into_make_service())
+        .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .await
         .unwrap();
 }

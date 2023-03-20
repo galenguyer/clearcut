@@ -22,6 +22,8 @@ pub async fn list(
     let system = system.unwrap();
     let talkgroup = talkgroup.unwrap();
 
+    log::info!("list calls: system={} talkgroup={}", system, talkgroup);
+
     let calls = clearcut::Call::list(system, talkgroup, &pool).await;
 
     Json(json!(calls))

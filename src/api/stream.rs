@@ -2,8 +2,10 @@ use axum::extract::Query;
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::{response::IntoResponse, Extension};
 use clearcut::transcribe::TranscriptPart;
+use clearcut::extractors::ClientIp;
 use serde::Serialize;
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -70,12 +72,15 @@ impl EventExt for TranscriptEvent {
 pub async fn stream(
     Query(params): Query<HashMap<String, String>>,
     Extension(event_tx): Extension<Arc<broadcast::Sender<Event>>>,
+    ClientIp(client_ip): ClientIp,
 ) -> impl IntoResponse {
-    struct Guard {}
+    struct Guard {
+        client_ip: Option<IpAddr>
+    }
 
     impl Drop for Guard {
         fn drop(&mut self) {
-            log::info!("stream closed");
+            log::info!("stream closed: {:?}", self.client_ip.unwrap());
         }
     }
 
@@ -83,7 +88,9 @@ pub async fn stream(
     let talkgroup = params.get("talkgroup").map(|s| s.parse::<i32>().unwrap());
 
     let stream = async_stream::stream! {
-        let _guard = Guard {};
+        let _guard = Guard {
+            client_ip
+        };
         let mut rx = event_tx.subscribe();
         while let Ok(event) = rx.recv().await {
             match &event {
@@ -101,5 +108,6 @@ pub async fn stream(
         }
     };
 
+    log::info!("stream opened: {:?}", client_ip.unwrap());
     Sse::new(stream)
 }

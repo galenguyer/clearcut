@@ -1,6 +1,7 @@
 use bytes::Bytes;
 use deadpool_postgres::{Pool, PoolError};
 use serde::Serialize;
+use tokio_postgres::types::Json;
 use std::sync::Arc;
 
 use rusoto_core::ByteStream;
@@ -9,6 +10,9 @@ use rusoto_s3::PutObjectError;
 use rusoto_s3::PutObjectRequest;
 use rusoto_s3::S3Client;
 use rusoto_s3::S3;
+
+use crate::transcribe::Transcript;
+use crate::transcribe::TranscriptPart;
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +23,7 @@ pub struct Call {
     pub start_time: i64,
     pub end_time: i64,
     pub audio_file: String,
-    pub transcript: Option<String>,
+    pub transcript: Option<Transcript>,
     #[serde(skip)]
     pub audio_data: Bytes,
 }
@@ -78,7 +82,7 @@ impl Call {
         let stmt = postgres
             .prepare(
                 r"
-                SELECT calls.id, calls.audio_file, calls.start_time, calls.end_time, transcripts.text
+                SELECT calls.id, calls.audio_file, calls.start_time, calls.end_time, transcripts.text, transcripts.parts
                     FROM calls
                 LEFT OUTER JOIN transcripts
                     ON calls.id = transcripts.call_id
@@ -101,7 +105,15 @@ impl Call {
                 audio_file: row.get(1),
                 start_time: row.get(2),
                 end_time: row.get(3),
-                transcript: row.get(4),
+                transcript: match row.get::<usize, Option<String>>(4) {
+                    Some(text) => Some(Transcript {
+                        call_id: row.get::<usize, String>(0).parse().unwrap(),
+                        audio_file: row.get(1),
+                        text,
+                        parts: row.get::<usize, Json<Vec<TranscriptPart>>>(5).0,
+                    }),
+                    None => None,
+                },
                 audio_data: Bytes::new(),
             })
             .collect()

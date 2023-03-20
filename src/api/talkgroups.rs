@@ -15,6 +15,7 @@ pub async fn list(
     let active_only = params.get("active").map(|s| s.to_lowercase() == "true").unwrap_or(false);
 
     if let Some(system) = system {
+        log::info!("list talkgroups: system={} active={}", system, active_only);
         let systems = Talkgroup::list(system, active_only, &pool).await.unwrap();
         axum::response::Json(json!(systems))
     } else {
