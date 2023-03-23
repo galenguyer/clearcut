@@ -10,6 +10,7 @@ use rusoto_s3::S3Client;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
+#[allow(clippy::too_many_arguments)]
 pub async fn upload(
     Extension(pool): Extension<Arc<Pool>>,
     Extension(s3_client): Extension<Arc<S3Client>>,
@@ -124,7 +125,11 @@ pub async fn upload(
         tracing::error!("{:?}", e)
     }
     #[cfg(feature = "datadog")]
-    if let Err(e) = ddstats.timing("clearcut.calls.processed.duration", (t1 - t0).as_millis() as i64, ["env:production"]) {
+    if let Err(e) = ddstats.timing(
+        "clearcut.calls.processed.duration",
+        (t1 - t0).as_millis() as i64,
+        ["env:production"],
+    ) {
         tracing::error!("{:?}", e)
     }
 

@@ -107,6 +107,10 @@ pub async fn main() {
             axum::routing::get(api::talkgroups::list),
         )
         .route("/api/v1/calls", axum::routing::get(api::calls::list))
+        .route(
+            "/api/v1/calls/transcribe",
+            axum::routing::post(api::calls::transcribe),
+        )
         .layer(TraceLayer::new_for_http())
         .layer(Extension(pg_pool))
         .layer(Extension(s3_client))

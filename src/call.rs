@@ -1,7 +1,10 @@
 use bytes::Bytes;
 use deadpool_postgres::{Pool, PoolError};
+use rusoto_s3::GetObjectError;
+use rusoto_s3::GetObjectRequest;
 use serde::Serialize;
 use std::sync::Arc;
+use tokio::io::AsyncReadExt;
 use tokio_postgres::types::Json;
 
 use rusoto_core::ByteStream;
@@ -80,6 +83,24 @@ impl Call {
         Ok(())
     }
 
+    pub async fn download(
+        &self,
+        s3_client: &Arc<S3Client>,
+    ) -> Result<Bytes, RusotoError<GetObjectError>> {
+        let request = GetObjectRequest {
+            bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
+            key: self.audio_file.clone(),
+            ..Default::default()
+        };
+
+        let obj = s3_client.get_object(request).await?;
+        let body = obj.body.unwrap();
+
+        let mut buf: Vec<u8> = Vec::new();
+        body.into_async_read().read_to_end(&mut buf).await?;
+        Ok(Bytes::copy_from_slice(&buf))
+    }
+
     pub async fn list(system_id: &str, talkgroup_id: i32, pool: &Arc<Pool>) -> Vec<Call> {
         let postgres = pool.get().await.unwrap();
 
@@ -118,5 +139,42 @@ impl Call {
                 audio_data: Bytes::new(),
             })
             .collect()
+    }
+
+    pub async fn get(call_id: &str, pool: &Arc<Pool>) -> Option<Call> {
+        let postgres = pool.get().await.unwrap();
+
+        let stmt = postgres
+            .prepare(
+                r"
+                SELECT calls.id, calls.system_id, calls.talkgroup_id, calls.audio_file, calls.start_time, calls.end_time,
+                transcripts.text, transcripts.parts
+                    FROM calls
+                LEFT OUTER JOIN transcripts
+                    ON calls.id = transcripts.call_id
+                WHERE calls.id = $1"
+            )
+            .await
+            .unwrap();
+        let rows = postgres.query_one(&stmt, &[&call_id]).await;
+
+        match rows {
+            Ok(row) => Some(Call {
+                id: row.get::<usize, String>(0).parse().unwrap(),
+                system_id: row.get(1),
+                talkgroup: row.get(2),
+                audio_file: row.get(3),
+                start_time: row.get(4),
+                end_time: row.get(5),
+                transcript: row.get::<usize, Option<String>>(6).map(|text| Transcript {
+                    call_id: row.get::<usize, String>(0).parse().unwrap(),
+                    audio_file: row.get(3),
+                    text,
+                    parts: row.get::<usize, Json<Vec<TranscriptPart>>>(7).0,
+                }),
+                audio_data: Bytes::new(),
+            }),
+            Err(_) => None,
+        }
     }
 }
