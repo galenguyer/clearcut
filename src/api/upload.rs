@@ -20,7 +20,9 @@ pub async fn upload(
     #[cfg(feature = "datadog")] Extension(ddstats): Extension<Arc<dogstatsd::Client>>,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
+    #[cfg(feature = "datadog")]
     let t0 = std::time::Instant::now();
+
     let mut call = clearcut::Call {
         id: {
             let mut snowflake_generator = snowflake_generator.lock().unwrap();
@@ -108,6 +110,7 @@ pub async fn upload(
             "error sending upload event"
         ),
     }
+    #[cfg(feature = "datadog")]
     let t1 = std::time::Instant::now();
 
     tracing::info!(
@@ -150,6 +153,12 @@ pub async fn upload(
                     );
                     return "ERR";
                 }
+                tracing::info!(
+                    id = call.id,
+                    system = call.system_id,
+                    talkgroup = call.talkgroup,
+                    "transcribed call"
+                );
                 match event_tx.send(Event::Transcript(TranscriptEvent {
                     call_id: call.id.to_string(),
                     system_id: call.system_id.clone(),

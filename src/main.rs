@@ -86,7 +86,11 @@ pub async fn main() {
     let transcription_client = match env::var("OPENAI_API_KEY") {
         Ok(api_key) => {
             tracing::info!("Using OpenAI Whisper for transcription");
-            Some(Arc::new(TranscriptionClient::new(&api_key)))
+            Some(Arc::new(TranscriptionClient::new(
+                &api_key,
+                &env::var("OPENAI_API_URL")
+                    .unwrap_or("https://api.openai.com/v1/audio/transcriptions".to_string()),
+            )))
         }
         Err(_e) => None,
     };

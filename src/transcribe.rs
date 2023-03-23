@@ -8,31 +8,42 @@ use std::sync::Arc;
 pub struct TranscriptionClient {
     client: reqwest::Client,
     api_key: String,
+    api_url: String,
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Default)]
 struct TranscriptionResult {
+    #[serde(default)]
     pub task: String,
+    #[serde(default)]
     pub language: String,
+    #[serde(default)]
     pub duration: f32,
     pub text: String,
     pub segments: Vec<TranscriptionSegment>,
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Default)]
 struct TranscriptionSegment {
     pub id: i32,
     pub start: f32,
     pub end: f32,
-    pub seek: f32,
     pub text: String,
+    #[serde(default)]
+    pub seek: f32,
+    #[serde(default)]
     pub tokens: Vec<i32>,
+    #[serde(default)]
     pub temperature: f32,
+    #[serde(default)]
     pub avg_logprob: f32,
+    #[serde(default)]
     pub compression_ratio: f32,
+    #[serde(default)]
     pub no_speech_prob: f32,
+    #[serde(default)]
     pub transient: bool,
 }
 
@@ -54,10 +65,11 @@ pub struct TranscriptPart {
 }
 
 impl TranscriptionClient {
-    pub fn new(api_key: &str) -> Self {
+    pub fn new(api_key: &str, api_url: &str) -> Self {
         Self {
             client: reqwest::Client::new(),
             api_key: String::from(api_key),
+            api_url: String::from(api_url),
         }
     }
 
@@ -82,10 +94,9 @@ impl TranscriptionClient {
 
         let result = self
             .client
-            .post("https://api.openai.com/v1/audio/transcriptions")
+            .post(&self.api_url)
             .bearer_auth(&self.api_key)
             .multipart(form)
-            .header("Content-Type", "multipart/form-data")
             .send()
             .await?
             .json::<TranscriptionResult>()
