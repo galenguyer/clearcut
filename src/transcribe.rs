@@ -50,7 +50,7 @@ struct TranscriptionSegment {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transcript {
-    pub call_id: u64,
+    pub call_id: String,
     pub audio_file: String,
     pub text: String,
     pub parts: Vec<TranscriptPart>,
@@ -103,7 +103,7 @@ impl TranscriptionClient {
             .await?;
 
         Ok(Transcript {
-            call_id: call.id,
+            call_id: call.id.clone(),
             audio_file: call.audio_file.clone(),
             text: result.text,
             parts: result

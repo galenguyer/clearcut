@@ -20,7 +20,7 @@ use crate::transcribe::TranscriptPart;
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Call {
-    pub id: u64,
+    pub id: String,
     pub system_id: String,
     pub talkgroup: i32,
     pub start_time: i64,
@@ -47,7 +47,7 @@ impl Call {
             .execute(
                 &stmt,
                 &[
-                    &self.id.to_string(),
+                    &self.id,
                     &self.system_id,
                     &self.talkgroup,
                     &self.start_time,

@@ -27,7 +27,7 @@ pub async fn upload(
     let mut call = clearcut::Call {
         id: {
             let mut snowflake_generator = snowflake_generator.lock().unwrap();
-            snowflake_generator.generate()
+            snowflake_generator.generate().to_string()
         },
         ..Default::default()
     };
