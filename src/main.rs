@@ -9,6 +9,10 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 use tokio_postgres::NoTls;
+use tower_http::trace::TraceLayer;
+
+#[cfg(feature = "json")]
+use tracing_subscriber::filter::EnvFilter;
 
 mod api;
 
@@ -18,14 +22,34 @@ pub async fn main() {
     if env::var("RUST_LOG").is_err() {
         env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_BIN_NAME")));
     }
-    env_logger::init();
 
-    log::info!("Starting Clearcut v{}", env!("CARGO_PKG_VERSION"));
+    #[cfg(feature = "json")]
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter(EnvFilter::from_default_env())
+        .flatten_event(true)
+        .init();
 
-    log::debug!("Starting PostgreSQL connection pool");
+    #[cfg(not(feature = "json"))]
+    tracing_subscriber::fmt::init();
+
+    #[cfg(feature = "datadog")]
+    let ddstats = Arc::new(
+        dogstatsd::Client::new(
+            dogstatsd::OptionsBuilder::new()
+                .to_addr("dd-agent:8125".into())
+                .from_addr("0.0.0.0:0".into())
+                .build(),
+        )
+        .unwrap(),
+    );
+
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting clearcut");
+
+    tracing::debug!("Starting PostgreSQL connection pool");
     // Ensure that the POSTGRES_URL environment variable is set
     if env::var("POSTGRES_URL").is_err() {
-        log::error!("Missing environment variable: POSTGRES_URL");
+        tracing::error!("Missing environment variable: POSTGRES_URL");
         std::process::exit(1);
     }
     // Create a new PostgreSQL configuration from the POSTGRES_URL environment variable
@@ -39,15 +63,15 @@ pub async fn main() {
     let mgr = Manager::from_config(pg_config, NoTls, mgr_config);
     // Create a new PostgreSQL connection pool
     let pg_pool = Arc::new(Pool::builder(mgr).max_size(8).build().unwrap());
-    log::info!("Connected to PostgreSQL");
+    tracing::info!("Connected to PostgreSQL");
 
     // Validate S3 settings
     if env::var("S3_REGION").is_err() {
-        log::error!("Missing environment variable: S3_REGION");
+        tracing::error!("Missing environment variable: S3_REGION");
         std::process::exit(1);
     }
     if env::var("S3_URL").is_err() {
-        log::error!("Missing environment variable: S3_URL");
+        tracing::error!("Missing environment variable: S3_URL");
         std::process::exit(1);
     }
     let region = Region::Custom {
@@ -55,13 +79,13 @@ pub async fn main() {
         endpoint: env::var("S3_URL").expect("S3_URL not set"),
     };
     let s3_client = Arc::new(rusoto_s3::S3Client::new(region));
-    log::info!("Created S3 client");
+    tracing::info!("Created S3 client");
 
     let snowflake_generator = Arc::new(Mutex::new(SnowflakeGenerator::new(0, 0)));
 
     let transcription_client = match env::var("OPENAI_API_KEY") {
         Ok(api_key) => {
-            log::info!("Using OpenAI Whisper for transcription");
+            tracing::info!("Using OpenAI Whisper for transcription");
             Some(Arc::new(TranscriptionClient::new(&api_key)))
         }
         Err(_e) => None,
@@ -79,17 +103,21 @@ pub async fn main() {
             axum::routing::get(api::talkgroups::list),
         )
         .route("/api/v1/calls", axum::routing::get(api::calls::list))
+        .layer(TraceLayer::new_for_http())
         .layer(Extension(pg_pool))
         .layer(Extension(s3_client))
         .layer(Extension(snowflake_generator))
         .layer(Extension(transcription_client))
         .layer(Extension(tx));
 
-    let bind_address = env::var("BIND_ADDRESS")
+    #[cfg(feature = "datadog")]
+    let app = app.layer(Extension(ddstats));
+
+    let bind_address: SocketAddr = env::var("BIND_ADDRESS")
         .unwrap_or_else(|_| String::from("0.0.0.0:8080"))
         .parse()
         .unwrap();
-    log::info!("Binding to {}", bind_address);
+    tracing::info!(address = bind_address.to_string(), "starting server");
     axum::Server::bind(&bind_address)
         .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .await

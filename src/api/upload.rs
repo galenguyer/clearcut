@@ -17,8 +17,10 @@ pub async fn upload(
     Extension(transcription_client): Extension<Option<Arc<TranscriptionClient>>>,
     Extension(event_tx): Extension<Arc<broadcast::Sender<Event>>>,
     ClientIp(client_ip): ClientIp,
+    #[cfg(feature = "datadog")] Extension(ddstats): Extension<Arc<dogstatsd::Client>>,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
+    let t0 = std::time::Instant::now();
     let mut call = clearcut::Call {
         id: {
             let mut snowflake_generator = snowflake_generator.lock().unwrap();
@@ -27,7 +29,7 @@ pub async fn upload(
         ..Default::default()
     };
 
-    log::debug!("upload: ip={}", client_ip.unwrap());
+    tracing::debug!(ip = client_ip.unwrap().to_string(), "upload");
 
     while let Some(field) = multipart.next_field().await.unwrap() {
         let field_name = field.name().unwrap().to_string();
@@ -58,10 +60,10 @@ pub async fn upload(
                     .parse::<i64>()
                     .unwrap();
             }
-            _ => log::debug!(
-                "unknown upload field: ip={} name={}",
-                client_ip.unwrap(),
-                field_name
+            _ => tracing::debug!(
+                ip = client_ip.unwrap().to_string(),
+                name = field_name,
+                "unknown upload field"
             ),
         }
     }
@@ -72,22 +74,22 @@ pub async fn upload(
     );
 
     if let Err(e) = call.save(&pool).await {
-        log::error!("error saving call: msg={}", e);
+        tracing::error!(error = format!("{e}"), "error saving call");
         return "ERR";
     }
     if let Err(e) = call.upload(&s3_client).await {
-        log::error!("error uploading call: msg={}", e);
+        tracing::error!(error = format!("{e}"), "error uploading call");
         return "ERR";
     }
 
     let talkgroup = Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
 
-    log::debug!(
-        "saved call: id={} file={} system={} talkgroup={}",
-        call.id,
-        call.audio_file,
-        call.system_id,
-        call.talkgroup
+    tracing::debug!(
+        id = call.id,
+        file = call.audio_file,
+        system = call.system_id,
+        talkgroup = call.talkgroup,
+        "saved call"
     );
     match event_tx.send(Event::Upload(UploadEvent {
         id: call.id.to_string(),
@@ -98,32 +100,54 @@ pub async fn upload(
         audio_file: call.audio_file.clone(),
     })) {
         Ok(rcount) => {
-            log::debug!("sent upload event: id={} receivers={}", call.id, rcount - 1)
+            tracing::debug!(id = call.id, recievers = rcount - 1, "sent upload event");
         }
-        Err(e) => log::error!("error sending upload event: id={} msg={}", call.id, e),
+        Err(e) => tracing::error!(
+            id = call.id,
+            error = format!("{}", e),
+            "error sending upload event"
+        ),
+    }
+    let t1 = std::time::Instant::now();
+
+    tracing::info!(
+        id = call.id,
+        system = call.system_id,
+        talkgroup = call.talkgroup,
+        "processed call"
+    );
+    #[cfg(feature = "datadog")]
+    if let Err(e) = ddstats.incr("clearcut.calls.processed", ["env:production"]) {
+        tracing::error!("{:?}", e)
+    }
+    #[cfg(feature = "datadog")]
+    if let Err(e) = ddstats.timing("clearcut.calls.processed.duration", (t1 - t0).as_millis() as i64, ["env:production"]) {
+        tracing::error!("{:?}", e)
     }
 
     if let Ok(talkgroup) = talkgroup {
         if !talkgroup.transcribe {
-            log::info!("processed call: id={} system={} talkgroup={}", call.id, call.system_id, call.talkgroup);
             return "OK";
         }
         if transcription_client.is_none() {
-            log::info!("processed call: id={} system={} talkgroup={}", call.id, call.system_id, call.talkgroup);
             return "OK";
         }
 
         let transcription_client = transcription_client.unwrap();
-        log::debug!("starting transcription: id={}", call.id);
+        tracing::debug!(id = call.id, "starting transcription");
 
         match transcription_client
             .transcribe(&call, talkgroup.prompt)
             .await
         {
             Ok(transcript) => {
-                log::debug!("transcribed call: id={}", call.id);
+                tracing::debug!(id = call.id, "transcribed call");
                 if let Err(e) = transcript.save(&pool).await {
-                    log::error!("error saving transcript: id={} msg={}", call.id, e);
+                    tracing::error!(
+                        id = call.id,
+                        error = format!("{}", e),
+                        "error saving transcript"
+                    );
                     return "ERR";
                 }
                 match event_tx.send(Event::Transcript(TranscriptEvent {
@@ -134,22 +158,29 @@ pub async fn upload(
                     parts: transcript.parts,
                 })) {
                     Ok(rcount) => {
-                        log::debug!(
-                            "sent transcript event: id={} receivers={}",
-                            call.id,
-                            rcount - 1
-                        )
+                        tracing::debug!(
+                            id = call.id,
+                            recievers = rcount - 1,
+                            "sent transcript event"
+                        );
                     }
                     Err(e) => {
-                        log::error!("error sending transcript event: id={} msg={}", call.id, e)
+                        tracing::error!(
+                            id = call.id,
+                            error = format!("{}", e),
+                            "error sending transcript event"
+                        );
                     }
                 }
             }
             Err(e) => {
-                log::error!("error transcribing call: id={} msg={e}", call.id);
+                tracing::error!(
+                    id = call.id,
+                    error = format!("{e}"),
+                    "error transcribing call"
+                );
             }
         }
     }
-    log::info!("processed call: id={} system={} talkgroup={}", call.id, call.system_id, call.talkgroup);
     "OK"
 }

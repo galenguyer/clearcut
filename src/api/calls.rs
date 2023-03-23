@@ -24,11 +24,11 @@ pub async fn list(
     let system = system.unwrap();
     let talkgroup = talkgroup.unwrap();
 
-    log::debug!(
-        "list calls: ip={} system={} talkgroup={}",
-        client_ip.unwrap(),
-        system,
-        talkgroup
+    tracing::debug!(
+        ip = client_ip.unwrap().to_string(),
+        system = system,
+        talkgroup = talkgroup,
+        "list calls"
     );
 
     let calls = clearcut::Call::list(system, talkgroup, &pool).await;

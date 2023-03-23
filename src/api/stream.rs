@@ -82,11 +82,11 @@ pub async fn stream(
 
     impl Drop for Guard {
         fn drop(&mut self) {
-            log::debug!(
-                "stream closed: ip={} system={} talkgroup={}",
-                self.client_ip.unwrap(),
-                self.system,
-                self.talkgroup
+            tracing::debug!(
+                ip = self.client_ip.unwrap().to_string(),
+                system = self.system,
+                talkgroup = self.talkgroup,
+                "stream closed"
             );
         }
     }
@@ -94,17 +94,18 @@ pub async fn stream(
     let system = params.get("system").map(|s| s.to_string());
     let talkgroup = params.get("talkgroup").map(|s| s.parse::<i32>().unwrap());
 
-    log::debug!(
-        "stream opened: ip={} system={} talkgroup={}",
-        client_ip.unwrap(),
-        match system.as_ref() {
+    // TODO: look into ? syntax
+    tracing::debug!(
+        ip = client_ip.unwrap().to_string(),
+        system = match system.as_ref() {
             Some(system) => system.to_string(),
             None => String::from("null"),
         },
-        match talkgroup.as_ref() {
+        talkgroup = match talkgroup.as_ref() {
             Some(talkgroup) => talkgroup.to_string(),
             None => String::from("null"),
-        }
+        },
+        "stream opened"
     );
 
     let stream = async_stream::stream! {

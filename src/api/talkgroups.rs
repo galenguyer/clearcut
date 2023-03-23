@@ -20,11 +20,11 @@ pub async fn list(
         .unwrap_or(false);
 
     if let Some(system) = system {
-        log::debug!(
-            "list talkgroups: ip={} system={} active={}",
-            client_ip.unwrap(),
-            system,
-            active_only
+        tracing::debug!(
+            ip = client_ip.unwrap().to_string(),
+            system = system,
+            active = active_only,
+            "list talkgroups"
         );
         let systems = Talkgroup::list(system, active_only, &pool).await.unwrap();
         axum::response::Json(json!(systems))
