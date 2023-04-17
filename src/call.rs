@@ -33,6 +33,7 @@ pub struct Call {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
 pub struct Source {
     pub src: i32,
     pub time: i64,
