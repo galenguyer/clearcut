@@ -63,6 +63,11 @@ pub async fn upload(
                     .parse::<i64>()
                     .unwrap();
             }
+            "source_list" => {
+                call.source_list =
+                    serde_json::from_str(&String::from_utf8(field_data.to_vec()).unwrap())
+                        .unwrap_or_default();
+            }
             _ => tracing::debug!(
                 ip = client_ip.unwrap().to_string(),
                 name = field_name,
@@ -166,8 +171,10 @@ pub async fn upload(
                 );
                 match event_tx.send(Event::Transcript(TranscriptEvent {
                     call_id: call.id.to_string(),
+                    audio_file: call.audio_file.clone(),
                     system_id: call.system_id.clone(),
                     talkgroup: call.talkgroup,
+                    talkgroup_name: talkgroup.name,
                     text: transcript.text,
                     parts: transcript.parts,
                 })) {

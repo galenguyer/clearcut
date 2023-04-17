@@ -9,7 +9,7 @@ RUN cargo build --release
 COPY . /src/
 RUN touch src/main.rs && cargo build --release --no-default-features --features=json
 
-FROM debian:bullseye
+FROM docker.io/debian:bullseye
 RUN apt-get update && apt-get install ca-certificates -y && apt-get clean
 WORKDIR /app/
 COPY --from=builder /src/target/release/clearcut /app/

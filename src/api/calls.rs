@@ -23,7 +23,7 @@ pub async fn list(
     if system.is_none() {
         return Json(json!("No system provided"));
     }
-    let talkgroup = params.get("talkgroup").map(|s| s.parse::<i32>().unwrap());
+    let talkgroup = params.get("talkgroup");
     if talkgroup.is_none() {
         return Json(json!("No talkgroup provided"));
     }
@@ -37,7 +37,11 @@ pub async fn list(
         "list calls"
     );
 
-    let calls = clearcut::Call::list(system, talkgroup, &pool).await;
+    let talkgroups = talkgroup
+        .split(',')
+        .map(|s| s.parse::<i32>().unwrap())
+        .collect::<Vec<i32>>();
+    let calls = clearcut::Call::list(system, &talkgroups, &pool).await;
 
     Json(json!(calls))
 }
@@ -76,6 +80,8 @@ pub async fn transcribe(
             talkgroup: call.talkgroup,
             text: transcript.text,
             parts: transcript.parts,
+            audio_file: String::default(),
+            talkgroup_name: String::default(),
         }));
     }
 
@@ -108,26 +114,23 @@ pub async fn transcribe(
                 talkgroup = call.talkgroup,
                 "transcribed call"
             );
-            match event_tx.send(Event::Transcript(TranscriptEvent {
+            let event = TranscriptEvent {
                 call_id: call.id.to_string(),
+                audio_file: String::default(),
                 system_id: call.system_id.clone(),
                 talkgroup: call.talkgroup,
+                talkgroup_name: String::default(),
                 text: transcript.text.clone(),
                 parts: transcript.parts.clone(),
-            })) {
+            };
+            match event_tx.send(Event::Transcript(event.clone())) {
                 Ok(rcount) => {
                     tracing::debug!(
                         id = call.id,
                         recievers = rcount - 1,
                         "sent transcript event"
                     );
-                    Json(json!(TranscriptEvent {
-                        call_id: call.id.to_string(),
-                        system_id: call.system_id.clone(),
-                        talkgroup: call.talkgroup,
-                        text: transcript.text,
-                        parts: transcript.parts,
-                    }))
+                    Json(json!(event))
                 }
                 Err(e) => {
                     tracing::error!(

@@ -105,7 +105,10 @@ impl TranscriptionClient {
         Ok(Transcript {
             call_id: call.id.clone(),
             audio_file: call.audio_file.clone(),
-            text: result.text,
+            text: match result.text {
+                text if text.is_empty() => "[no speech detected]".to_string(),
+                text => text,
+            },
             parts: result
                 .segments
                 .iter()

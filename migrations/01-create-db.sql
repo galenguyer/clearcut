@@ -53,6 +53,17 @@ CREATE TABLE IF NOT EXISTS transcripts (
     parts JSONB NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS sources (
+    call_id TEXT REFERENCES calls(id),
+    src INTEGER NOT NULL,
+    time BIGINT NOT NULL,
+    pos FLOAT NOT NULL,
+    emergency INTEGER,
+    signal_system TEXT,
+    tag TEXT,
+    PRIMARY KEY (call_id, src, time)
+)
+
 CREATE OR REPLACE FUNCTION update_modified_column()
 RETURNS TRIGGER AS $$
 BEGIN

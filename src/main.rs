@@ -1,3 +1,4 @@
+use crate::api::stream::Event;
 use axum::Extension;
 use clearcut::snowflake::SnowflakeGenerator;
 use clearcut::transcribe::TranscriptionClient;
@@ -95,8 +96,40 @@ pub async fn main() {
         Err(_e) => None,
     };
 
-    let (tx, _rx) = broadcast::channel::<api::stream::Event>(16);
+    let (tx, mut rx) = broadcast::channel::<api::stream::Event>(16);
     let tx = Arc::new(tx);
+
+    if env::var("NTFY_URL").is_ok() && env::var("NTFY_TOKEN").is_ok() {
+        let ntfy_url = env::var("NTFY_URL").unwrap();
+        let ntfy_token = env::var("NTFY_TOKEN").unwrap();
+        let client = reqwest::Client::new();
+
+        tracing::info!("ntfy enabled");
+
+        tokio::spawn(async move {
+            while let Ok(event) = rx.recv().await {
+                match &event {
+                    Event::Transcript(e) => {
+                        if let Err(err) = client
+                        .post(format!(
+                            "{}/s-{}-t-{}",
+                            ntfy_url,
+                            e.system_id.replace('.', "-"),
+                            e.talkgroup
+                        ))
+                        .bearer_auth(&ntfy_token)
+                        .header("X-Title", &e.talkgroup_name)
+                        .header("X-Actions", format!("view, Open Stream, https://cc.k9fgt.me/system/{}/talkgroup/{}, clear=true", e.system_id, e.talkgroup))
+                        .body(e.parts.iter().map(|p| p.text.clone()).collect::<Vec<String>>().join("\n"))
+                        .send().await {
+                            tracing::error!("Failed to send notification: {}", err);
+                        }
+                    },
+                    _ => {}
+                }
+            }
+        });
+    }
 
     let app = axum::Router::new()
         .route("/api/v1/upload", axum::routing::post(api::upload))

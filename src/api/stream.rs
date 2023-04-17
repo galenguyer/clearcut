@@ -29,24 +29,26 @@ pub struct UploadEvent {
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptEvent {
     pub call_id: String,
+    pub audio_file: String,
     pub system_id: String,
     pub talkgroup: i32,
+    pub talkgroup_name: String,
     pub text: String,
     pub parts: Vec<TranscriptPart>,
 }
 
 trait EventExt {
-    fn should_send(&self, system: &Option<String>, talkgroup: &Option<i32>) -> bool;
+    fn should_send(&self, system: &Option<String>, talkgroups: &Option<Vec<i32>>) -> bool;
 }
 impl EventExt for UploadEvent {
-    fn should_send(&self, system: &Option<String>, talkgroup: &Option<i32>) -> bool {
+    fn should_send(&self, system: &Option<String>, talkgroups: &Option<Vec<i32>>) -> bool {
         if let Some(system) = system {
             if &self.system_id != system {
                 return false;
             }
         }
-        if let Some(talkgroup) = talkgroup {
-            if self.talkgroup != *talkgroup {
+        if let Some(talkgroups) = talkgroups {
+            if !talkgroups.contains(&self.talkgroup) {
                 return false;
             }
         }
@@ -54,14 +56,14 @@ impl EventExt for UploadEvent {
     }
 }
 impl EventExt for TranscriptEvent {
-    fn should_send(&self, system: &Option<String>, talkgroup: &Option<i32>) -> bool {
+    fn should_send(&self, system: &Option<String>, talkgroups: &Option<Vec<i32>>) -> bool {
         if let Some(system) = system {
             if &self.system_id != system {
                 return false;
             }
         }
-        if let Some(talkgroup) = talkgroup {
-            if self.talkgroup != *talkgroup {
+        if let Some(talkgroups) = talkgroups {
+            if !talkgroups.contains(&self.talkgroup) {
                 return false;
             }
         }
@@ -77,7 +79,7 @@ pub async fn stream(
     struct Guard {
         client_ip: Option<IpAddr>,
         system: String,
-        talkgroup: String,
+        talkgroups: String,
     }
 
     impl Drop for Guard {
@@ -85,24 +87,30 @@ pub async fn stream(
             tracing::debug!(
                 ip = self.client_ip.unwrap().to_string(),
                 system = self.system,
-                talkgroup = self.talkgroup,
+                talkgroup = self.talkgroups,
                 "stream closed"
             );
         }
     }
 
     let system = params.get("system").map(|s| s.to_string());
-    let talkgroup = params.get("talkgroup").map(|s| s.parse::<i32>().unwrap());
+    let talkgroup = params.get("talkgroup").map(|s| s.to_string());
+    let talkgroups = talkgroup.map(|query| {
+        query
+            .split(',')
+            .map(|part| part.parse::<i32>().unwrap())
+            .collect::<Vec<_>>()
+    });
 
     // TODO: look into ? syntax
-    tracing::debug!(
+    tracing::info!(
         ip = client_ip.unwrap().to_string(),
         system = match system.as_ref() {
             Some(system) => system.to_string(),
             None => String::from("null"),
         },
-        talkgroup = match talkgroup.as_ref() {
-            Some(talkgroup) => talkgroup.to_string(),
+        talkgroups = match talkgroups.as_ref() {
+            Some(talkgroups) => format!("{:?}", talkgroups),
             None => String::from("null"),
         },
         "stream opened"
@@ -115,8 +123,8 @@ pub async fn stream(
                 Some(system) => system.to_string(),
                 None => String::from("null"),
             },
-            talkgroup: match talkgroup.as_ref() {
-                Some(talkgroup) => talkgroup.to_string(),
+            talkgroups: match talkgroups.as_ref() {
+                Some(talkgroups) => format!("{:?}", talkgroups),
                 None => String::from("null"),
             }
         };
@@ -124,12 +132,12 @@ pub async fn stream(
         while let Ok(event) = rx.recv().await {
             match &event {
                 Event::Upload(e) => {
-                    if e.should_send(&system, &talkgroup) {
+                    if e.should_send(&system, &talkgroups) {
                         yield SseEvent::default().json_data(event);
                     }
                 },
                 Event::Transcript(e) => {
-                    if e.should_send(&system, &talkgroup) {
+                    if e.should_send(&system, &talkgroups) {
                         yield SseEvent::default().json_data(event)
                     }
                 },
