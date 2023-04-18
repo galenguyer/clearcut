@@ -96,4 +96,21 @@ impl System {
         }
         Ok(systems)
     }
+
+    pub async fn get(id: &str, pool: &Arc<Pool>) -> Result<System, PoolError> {
+        let postgres = pool.get().await.unwrap();
+
+        let stmt = postgres
+            .prepare(r"SELECT id, name, description FROM systems WHERE id = $1")
+            .await?;
+        let row = postgres.query_one(&stmt, &[&id]).await?;
+
+        let system = System {
+            id: row.get(0),
+            name: row.get(1),
+            description: row.get(2),
+            ..Default::default()
+        };
+        Ok(system)
+    }
 }
