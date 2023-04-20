@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use deadpool_postgres::{Pool, PoolError};
 use serde::Serialize;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ pub struct Talkgroup {
     pub category: String,
     pub mode: String,
     pub transcribe: bool,
+    pub last_seen: Option<DateTime<Utc>>,
     #[serde(skip_serializing)]
     pub prompt: Option<String>,
 }
@@ -34,6 +36,7 @@ impl Talkgroup {
                 tag: record[5].to_string(),
                 category: record[6].to_string(),
                 transcribe: false,
+                last_seen: None,
                 prompt: None,
             };
             talkgroups.push(talkgroup);
@@ -52,7 +55,7 @@ impl Talkgroup {
         let stmt = postgres
             .prepare(
                 r"
-                SELECT system_id, talkgroups.id, talkgroups.name, talkgroups.description, tag, category, mode, transcribe, prompt, systems.default_prompt
+                SELECT system_id, talkgroups.id, talkgroups.name, talkgroups.description, tag, category, mode, transcribe, prompt, systems.default_prompt, last_seen
                     FROM talkgroups
                     INNER JOIN systems
                         ON talkgroups.system_id = systems.id
@@ -73,6 +76,7 @@ impl Talkgroup {
             mode: row.get(6),
             transcribe: row.get(7),
             prompt: row.get::<usize, Option<String>>(8).or(row.get(9)), // If prompt is null, use default_prompt
+            last_seen: row.get(10)
         })
     }
 
@@ -119,11 +123,11 @@ impl Talkgroup {
             postgres
                 .prepare(
                     r"
-                    SELECT id, name, description, category, transcribe
+                    SELECT id, name, description, category, transcribe, last_seen
                         FROM talkgroups
                     WHERE system_id = $1
                         AND last_seen > now() - interval '1 day'
-                    ORDER BY id ASC
+                    ORDER BY name ASC
                     ",
                 )
                 .await?
@@ -131,10 +135,10 @@ impl Talkgroup {
             postgres
                 .prepare(
                     r"
-                    SELECT id, name, description, category, transcribe
+                    SELECT id, name, description, category, transcribe, last_seen
                         FROM talkgroups
                     WHERE system_id = $1
-                    ORDER BY id ASC
+                    ORDER BY name ASC
                     ",
                 )
                 .await?
@@ -150,6 +154,7 @@ impl Talkgroup {
                 description: row.get(2),
                 category: row.get(3),
                 transcribe: row.get(4),
+                last_seen: row.get(5),
                 ..Default::default()
             };
             talkgroups.push(talkgroup);
