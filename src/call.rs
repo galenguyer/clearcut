@@ -44,7 +44,7 @@ pub struct Source {
 }
 
 impl Call {
-    pub async fn save(&self, pool: &Arc<Pool>) -> Result<(), PoolError> {
+    pub async fn save(&self, pool: &Arc<Pool>) -> Result<bool, PoolError> {
         let mut postgres = pool.get().await.unwrap();
         let trans = postgres.transaction().await?;
 
@@ -54,11 +54,12 @@ impl Call {
             INSERT INTO calls (id, system_id, talkgroup_id, start_time, end_time, audio_file)
                 VALUES ($1, $2, $3, $4, $5, $6)
             ON CONFLICT (system_id, talkgroup_id, start_time) DO UPDATE
-                SET end_time = $5, audio_file = $6;",
+                SET end_time = $5, audio_file = $6
+            RETURNING id;",
             )
             .await?;
-        trans
-            .execute(
+        let row = trans
+            .query_one(
                 &stmt,
                 &[
                     &self.id,
@@ -70,6 +71,7 @@ impl Call {
                 ],
             )
             .await?;
+        let call_id: String = row.get(0);
 
         let stmt = trans
             .prepare(
@@ -86,7 +88,7 @@ impl Call {
                 .execute(
                     &stmt,
                     &[
-                        &self.id,
+                        &call_id,
                         &source.src,
                         &source.time,
                         &source.pos,
@@ -99,7 +101,7 @@ impl Call {
         }
 
         trans.commit().await?;
-        Ok(())
+        Ok(self.id == call_id)
     }
 
     pub async fn upload(
@@ -115,7 +117,7 @@ impl Call {
                     .first_or_octet_stream()
                     .to_string(),
             ),
-            acl: Some(String::from("public-read")),
+            // acl: Some(String::from("public-read")),
             expires: None,
             ..Default::default()
         };

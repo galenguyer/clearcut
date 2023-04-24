@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS sources (
     signal_system TEXT,
     tag TEXT,
     PRIMARY KEY (call_id, src, time)
-)
+);
 
 CREATE OR REPLACE FUNCTION update_modified_column()
 RETURNS TRIGGER AS $$

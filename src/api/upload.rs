@@ -33,6 +33,7 @@ pub async fn upload(
     };
 
     tracing::debug!(ip = client_ip.unwrap().to_string(), "upload");
+    let mut historical = false;
 
     while let Some(field) = multipart.next_field().await.unwrap() {
         let field_name = field.name().unwrap().to_string();
@@ -68,6 +69,9 @@ pub async fn upload(
                     serde_json::from_str(&String::from_utf8(field_data.to_vec()).unwrap())
                         .unwrap_or_default();
             }
+            "historical" => {
+                historical = true;
+            }
             _ => tracing::debug!(
                 ip = client_ip.unwrap().to_string(),
                 name = field_name,
@@ -76,18 +80,44 @@ pub async fn upload(
         }
     }
 
+    if call.system_id.is_empty() {
+        tracing::error!(ip = client_ip.unwrap().to_string(), "missing api token");
+        return "ERR";
+    }
+    if call.talkgroup == 0 {
+        tracing::error!(ip = client_ip.unwrap().to_string(), "missing talkgroup");
+        return "ERR";
+    }
+    if call.audio_data.is_empty() {
+        tracing::error!(ip = client_ip.unwrap().to_string(), "missing audio data");
+        return "ERR";
+    }
+    if call.start_time == 0 {
+        tracing::error!(ip = client_ip.unwrap().to_string(), "missing start time");
+        return "ERR";
+    }
+    if call.end_time == 0 {
+        tracing::error!(ip = client_ip.unwrap().to_string(), "missing stop time");
+        return "ERR";
+    }
+
     call.audio_file = format!(
         "audio/{0}/{1}/{0}-{1}-{2}.m4a",
         call.system_id, call.talkgroup, call.start_time
     );
 
-    if let Err(e) = call.save(&pool).await {
+    let new = match call.save(&pool).await {
+        Ok(new) => new,
+        Err(e) => {
         tracing::error!(error = format!("{e}"), "error saving call");
         return "ERR";
-    }
-    if let Err(e) = call.upload(&s3_client).await {
-        tracing::error!(error = format!("{e}"), "error uploading call");
-        return "ERR";
+        }
+    };
+    if new {
+            if let Err(e) = call.upload(&s3_client).await {
+            tracing::error!(error = format!("{e}"), "error uploading call");
+            return "ERR";
+        }
     }
 
     let talkgroup = Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
@@ -99,6 +129,12 @@ pub async fn upload(
         talkgroup = call.talkgroup,
         "saved call"
     );
+
+    if historical || !new {
+        tracing::debug!(id = call.id, "skipping processing for historical call");
+        return "OK";
+    }
+
     match event_tx.send(Event::Upload(UploadEvent {
         id: call.id.to_string(),
         system_id: call.system_id.clone(),
