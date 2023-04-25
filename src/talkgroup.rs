@@ -30,8 +30,8 @@ impl Talkgroup {
                 system_id: system_id.to_string(),
                 id: record[0].parse::<i32>().unwrap(),
                 // Column 1 is the Hex ID
-                mode: record[2].to_string(),
-                name: record[3].to_string(),
+                name: record[2].to_string(),
+                mode: record[3].to_string(),
                 description: record[4].to_string(),
                 tag: record[5].to_string(),
                 category: record[6].to_string(),
