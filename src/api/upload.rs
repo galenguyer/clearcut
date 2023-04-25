@@ -109,14 +109,21 @@ pub async fn upload(
     let new = match call.save(&pool).await {
         Ok(new) => new,
         Err(e) => {
-        tracing::error!(error = format!("{e}"), "error saving call");
-        return "ERR";
+            tracing::error!(error = format!("{e}"), "error saving call");
+            return "ERR";
         }
     };
-    if new {
-            if let Err(e) = call.upload(&s3_client).await {
-            tracing::error!(error = format!("{e}"), "error uploading call");
-            return "ERR";
+    if true {
+        for retry in 1..=5 {
+            match call.upload(&s3_client).await {
+                Ok(_) => {
+                    tracing::debug!(id = call.id, "uploaded call");
+                    break;
+                }
+                Err(e) => {
+                    tracing::error!(id = call.id, "error uploading call: {e} (try {retry})");
+                }
+            }
         }
     }
 
