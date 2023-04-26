@@ -119,7 +119,7 @@ pub async fn main() {
                         ))
                         .bearer_auth(&ntfy_token)
                         .header("X-Title", &e.talkgroup_name)
-                        .header("X-Actions", format!("view, Open Stream, https://cc.k9fgt.me/systems/{}/talkgroups/{}, clear=true", e.system_id, e.talkgroup))
+                        .header("X-Actions", format!("view, Open Stream, https://clearcutradio.app/systems/{}/talkgroups/{}, clear=true", e.system_id, e.talkgroup))
                         .body(e.parts.iter().map(|p| p.text.clone()).collect::<Vec<String>>().join("\n"))
                         .send().await {
                             tracing::error!("Failed to send notification: {}", err);
