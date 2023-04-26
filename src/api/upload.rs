@@ -72,11 +72,15 @@ pub async fn upload(
             "historical" => {
                 historical = true;
             }
-            _ => tracing::debug!(
+            _ => {
+                let value = match String::from_utf8(field_data.to_vec()) {
+                    Ok(s) => s,
+                    Err(_) => format!("{} bytes", field_data.len()),
+                };
+                tracing::debug!(
                 ip = client_ip.unwrap().to_string(),
-                name = field_name,
-                "unknown upload field"
-            ),
+                "unknown upload field {field_name} with {value}",
+            )},
         }
     }
 
