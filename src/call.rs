@@ -25,22 +25,41 @@ pub struct Call {
     pub talkgroup: i32,
     pub start_time: i64,
     pub end_time: i64,
+    pub frequency: Option<i64>,
+    pub emergency: bool,
     pub audio_file: String,
     pub transcript: Option<Transcript>,
     #[serde(skip)]
     pub audio_data: Bytes,
     pub source_list: Vec<Source>,
+    pub frequency_list: Vec<Frequency>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct Source {
-    pub src: i32,
+    #[serde(rename(deserialize = "src"))]
+    pub source: i32,
     pub time: i64,
-    pub pos: f64,
+    #[serde(rename(deserialize = "pos"))]
+    pub position: f64,
     pub emergency: i32,
     pub signal_system: String,
     pub tag: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct Frequency {
+    #[serde(rename(deserialize = "freq"))]
+    pub frequency: i64,
+    pub time: i64,
+    #[serde(rename(deserialize = "pos"))]
+    pub position: f64,
+    #[serde(rename(deserialize = "len"))]
+    pub length: f64,
+    pub error_count: i32,
+    pub spike_count: i32,
 }
 
 impl Call {
@@ -51,10 +70,10 @@ impl Call {
         let stmt = trans
             .prepare(
                 r"
-            INSERT INTO calls (id, system_id, talkgroup_id, start_time, end_time, audio_file)
-                VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO calls (id, system_id, talkgroup_id, start_time, end_time, audio_file, frequency, emergency)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             ON CONFLICT (system_id, talkgroup_id, start_time) DO UPDATE
-                SET end_time = $5, audio_file = $6
+                SET end_time = $5, audio_file = $6, frequency = $7, emergency = $8
             RETURNING id;",
             )
             .await?;
@@ -68,6 +87,8 @@ impl Call {
                     &self.start_time,
                     &self.end_time,
                     &self.audio_file,
+                    &self.frequency,
+                    &self.emergency,
                 ],
             )
             .await?;
@@ -89,12 +110,39 @@ impl Call {
                     &stmt,
                     &[
                         &call_id,
-                        &source.src,
+                        &source.source,
                         &source.time,
-                        &source.pos,
+                        &source.position,
                         &source.emergency,
                         &source.signal_system,
                         &source.tag,
+                    ],
+                )
+                .await?;
+        }
+
+        let stmt = trans
+            .prepare(
+                r"
+            INSERT INTO frequencies (call_id, frequency, time, pos, len, error_count, spike_count)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT (call_id, frequency, time) DO UPDATE
+                SET pos = $4, len = $5, error_count = $6, spike_count = $7;
+            ",
+            )
+            .await?;
+        for frequency in &self.frequency_list {
+            trans
+                .execute(
+                    &stmt,
+                    &[
+                        &call_id,
+                        &frequency.frequency,
+                        &frequency.time,
+                        &frequency.position,
+                        &frequency.length,
+                        &frequency.error_count,
+                        &frequency.spike_count,
                     ],
                 )
                 .await?;
@@ -151,7 +199,8 @@ impl Call {
         let stmt = postgres
             .prepare(
                 r"
-                SELECT calls.id, calls.talkgroup_id, calls.audio_file, calls.start_time, calls.end_time, transcripts.text, transcripts.parts
+                SELECT calls.id, calls.talkgroup_id, calls.audio_file, calls.start_time, calls.end_time,
+                        calls.frequency, calls.emergency, transcripts.text, transcripts.parts
                     FROM calls
                 LEFT OUTER JOIN transcripts
                     ON calls.id = transcripts.call_id
@@ -176,14 +225,17 @@ impl Call {
                 audio_file: row.get(2),
                 start_time: row.get(3),
                 end_time: row.get(4),
-                transcript: row.get::<usize, Option<String>>(5).map(|text| Transcript {
+                frequency: row.get(5),
+                emergency: row.get(6),
+                transcript: row.get::<usize, Option<String>>(7).map(|text| Transcript {
                     call_id: row.get::<usize, String>(0).parse().unwrap(),
                     audio_file: row.get(2),
                     text,
-                    parts: row.get::<usize, Json<Vec<TranscriptPart>>>(6).0,
+                    parts: row.get::<usize, Json<Vec<TranscriptPart>>>(8).0,
                 }),
                 audio_data: Bytes::new(),
                 source_list: Vec::new(),
+                frequency_list: Vec::new(),
             })
             .collect();
 
@@ -214,12 +266,51 @@ impl Call {
             }
             if let Some(call) = calls.iter_mut().find(|call| call.id == call_id) {
                 call.source_list.push(Source {
-                    src: row.get(1),
+                    source: row.get(1),
                     time: row.get(2),
-                    pos: row.get(3),
+                    position: row.get(3),
                     emergency: row.get(4),
                     signal_system: row.get(5),
                     tag: row.get(6),
+                });
+            }
+        }
+
+
+        let stmt = postgres
+            .prepare(
+                r"
+                SELECT calls.id, frequencies.frequency, frequencies.time, frequencies.pos, frequencies.len,
+                        frequencies.error_count, frequencies.spike_count
+                    FROM calls
+                LEFT OUTER JOIN frequencies
+                    ON calls.id = frequencies.call_id
+                WHERE system_id = $1
+                    AND talkgroup_id = ANY($2)
+                    AND start_time > ((SELECT MAX(start_time) FROM calls) - 86400)
+                ORDER BY calls.start_time DESC",
+            )
+            .await
+            .unwrap();
+        let rows = postgres
+            .query(&stmt, &[&system_id, &talkgroups])
+            .await
+            .unwrap();
+
+        for row in rows {
+            let call_id: String = row.get(0);
+            let freq: Option<i64> = row.get(1);
+            if freq.is_none() {
+                continue;
+            }
+            if let Some(call) = calls.iter_mut().find(|call| call.id == call_id) {
+                call.frequency_list.push(Frequency {
+                    frequency: row.get(1),
+                    time: row.get(2),
+                    position: row.get(3),
+                    length: row.get(4),
+                    error_count: row.get(5),
+                    spike_count: row.get(6),
                 });
             }
         }
@@ -234,7 +325,7 @@ impl Call {
             .prepare(
                 r"
                 SELECT calls.id, calls.system_id, calls.talkgroup_id, calls.audio_file, calls.start_time, calls.end_time,
-                transcripts.text, transcripts.parts
+                        calls.frequency, calls.emergency, transcripts.text, transcripts.parts
                     FROM calls
                 LEFT OUTER JOIN transcripts
                     ON calls.id = transcripts.call_id
@@ -252,14 +343,17 @@ impl Call {
                 audio_file: row.get(3),
                 start_time: row.get(4),
                 end_time: row.get(5),
-                transcript: row.get::<usize, Option<String>>(6).map(|text| Transcript {
+                frequency: row.get(6),
+                emergency: row.get(7),
+                transcript: row.get::<usize, Option<String>>(8).map(|text| Transcript {
                     call_id: row.get::<usize, String>(0).parse().unwrap(),
                     audio_file: row.get(3),
                     text,
-                    parts: row.get::<usize, Json<Vec<TranscriptPart>>>(7).0,
+                    parts: row.get::<usize, Json<Vec<TranscriptPart>>>(9).0,
                 }),
                 audio_data: Bytes::new(),
                 source_list: Vec::new(),
+                frequency_list: Vec::new(),
             }),
             Err(_) => None,
         }

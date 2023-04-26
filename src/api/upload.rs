@@ -3,10 +3,12 @@ use crate::SnowflakeGenerator;
 use axum::extract::Multipart;
 use axum::response::IntoResponse;
 use axum::Extension;
+use clearcut::call::Frequency;
 use clearcut::Talkgroup;
 use clearcut::{extractors::ClientIp, transcribe::TranscriptionClient};
 use deadpool_postgres::Pool;
 use rusoto_s3::S3Client;
+use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
@@ -64,10 +66,72 @@ pub async fn upload(
                     .parse::<i64>()
                     .unwrap();
             }
+            "emergency" => {
+                let value = String::from_utf8(field_data.to_vec()).unwrap();
+                if value != "0" && value != "1" {
+                    tracing::error!(
+                        ip = client_ip.unwrap().to_string(),
+                        "invalid emergency value {value}"
+                    );
+                }
+                call.emergency = value == "1";
+            }
+            "freq" => {
+                call.frequency = Some(
+                    String::from_utf8(field_data.to_vec())
+                        .unwrap()
+                        .parse::<i64>()
+                        .unwrap(),
+                );
+            }
             "source_list" => {
                 call.source_list =
                     serde_json::from_str(&String::from_utf8(field_data.to_vec()).unwrap())
                         .unwrap_or_default();
+            }
+            "freq_list" => {
+                call.frequency_list = match serde_json::from_str::<Value>(
+                    &String::from_utf8(field_data.to_vec()).unwrap(),
+                ) {
+                    Ok(l) => l
+                        .as_array()
+                        .map(|v| {
+                            v.iter()
+                                .map(|v| Frequency {
+                                    frequency: v.get("freq").unwrap().as_i64().unwrap(),
+                                    time: v.get("time").unwrap().as_i64().unwrap(),
+                                    position: v.get("pos").unwrap().as_f64().unwrap(),
+                                    length: v.get("len").unwrap().as_f64().unwrap(),
+                                    error_count: v
+                                        .get("error_count")
+                                        .unwrap()
+                                        .as_str()
+                                        .unwrap()
+                                        .parse()
+                                        .unwrap(),
+                                    spike_count: v
+                                        .get("spike_count")
+                                        .unwrap()
+                                        .as_str()
+                                        .unwrap()
+                                        .parse()
+                                        .unwrap(),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    Err(e) => {
+                        tracing::error!(
+                            ip = client_ip.unwrap().to_string(),
+                            "invalid freq_list: {}",
+                            e
+                        );
+                        vec![]
+                    }
+                }
+            }
+            "call_length" => {
+                // Don't need this, we have start and end time
             }
             "historical" => {
                 historical = true;
@@ -78,9 +142,10 @@ pub async fn upload(
                     Err(_) => format!("{} bytes", field_data.len()),
                 };
                 tracing::debug!(
-                ip = client_ip.unwrap().to_string(),
-                "unknown upload field {field_name} with {value}",
-            )},
+                    ip = client_ip.unwrap().to_string(),
+                    "unknown upload field {field_name} with value {value}",
+                )
+            }
         }
     }
 
@@ -117,7 +182,7 @@ pub async fn upload(
             return "ERR";
         }
     };
-    if true {
+    if new {
         for retry in 1..=5 {
             match call.upload(&s3_client).await {
                 Ok(_) => {
