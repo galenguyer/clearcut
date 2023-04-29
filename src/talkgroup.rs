@@ -18,6 +18,8 @@ pub struct Talkgroup {
     pub last_seen: Option<DateTime<Utc>>,
     #[serde(skip_serializing)]
     pub prompt: Option<String>,
+    #[serde(skip_serializing)]
+    pub hidden: bool,
 }
 
 impl Talkgroup {
@@ -38,6 +40,7 @@ impl Talkgroup {
                 transcribe: false,
                 last_seen: None,
                 prompt: None,
+                hidden: false,
             };
             talkgroups.push(talkgroup);
         }
@@ -55,7 +58,8 @@ impl Talkgroup {
         let stmt = postgres
             .prepare(
                 r"
-                SELECT system_id, talkgroups.id, talkgroups.name, talkgroups.description, tag, category, mode, transcribe, prompt, systems.default_prompt, last_seen
+                SELECT system_id, talkgroups.id, talkgroups.name, talkgroups.description, tag, category, mode,
+                transcribe, prompt, systems.default_prompt, last_seen, hidden
                     FROM talkgroups
                     INNER JOIN systems
                         ON talkgroups.system_id = systems.id
@@ -76,7 +80,8 @@ impl Talkgroup {
             mode: row.get(6),
             transcribe: row.get(7),
             prompt: row.get::<usize, Option<String>>(8).or(row.get(9)), // If prompt is null, use default_prompt
-            last_seen: row.get(10)
+            last_seen: row.get(10),
+            hidden: row.get(11),
         })
     }
 
@@ -127,6 +132,7 @@ impl Talkgroup {
                         FROM talkgroups
                     WHERE system_id = $1
                         AND last_seen > now() - interval '1 day'
+                        AND hidden = 'f'
                     ORDER BY name ASC
                     ",
                 )
@@ -138,6 +144,7 @@ impl Talkgroup {
                     SELECT id, name, description, category, transcribe, last_seen
                         FROM talkgroups
                     WHERE system_id = $1
+                        AND hidden = 'f'
                     ORDER BY name ASC
                     ",
                 )

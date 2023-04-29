@@ -11,6 +11,8 @@ pub struct System {
     pub description: String,
     pub api_key: String,
     pub default_prompt: Option<String>,
+    #[serde(skip_serializing)]
+    pub hidden: bool,
 }
 
 impl System {
@@ -33,13 +35,14 @@ impl System {
                 bs58::encode(key).into_string()
             },
             default_prompt: None,
+            hidden: false,
         }
     }
 
     pub async fn from_api_key(api_key: &str, pool: &Arc<Pool>) -> Result<Self, PoolError> {
         let postgres = pool.get().await.unwrap();
         let stmt = postgres
-            .prepare("SELECT id, name, description, api_key, default_prompt FROM systems WHERE api_key = $1")
+            .prepare("SELECT id, name, description, api_key, default_prompt, hidden FROM systems WHERE api_key = $1")
             .await?;
         let row = postgres.query_one(&stmt, &[&api_key]).await?;
         Ok(System {
@@ -48,6 +51,7 @@ impl System {
             description: row.get(2),
             api_key: row.get(3),
             default_prompt: row.get(4),
+            hidden: row.get(5),
         })
     }
 
@@ -81,7 +85,7 @@ impl System {
         let mut systems = Vec::new();
 
         let stmt = postgres
-            .prepare(r"SELECT id, name, description FROM systems")
+            .prepare(r"SELECT id, name, description, hidden FROM systems WHERE hidden = 'f'")
             .await?;
         let rows = postgres.query(&stmt, &[]).await?;
 
@@ -90,6 +94,7 @@ impl System {
                 id: row.get(0),
                 name: row.get(1),
                 description: row.get(2),
+                hidden: row.get(3),
                 ..Default::default()
             };
             systems.push(system);
@@ -101,7 +106,7 @@ impl System {
         let postgres = pool.get().await.unwrap();
 
         let stmt = postgres
-            .prepare(r"SELECT id, name, description FROM systems WHERE id = $1")
+            .prepare(r"SELECT id, name, description, hidden FROM systems WHERE id = $1")
             .await?;
         let row = postgres.query_one(&stmt, &[&id]).await?;
 
@@ -109,6 +114,7 @@ impl System {
             id: row.get(0),
             name: row.get(1),
             description: row.get(2),
+            hidden: row.get(3),
             ..Default::default()
         };
         Ok(system)
