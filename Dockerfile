@@ -18,5 +18,5 @@ ADD https://github.com/krallin/tini/releases/download/${TINI_VERSION}/tini /tini
 RUN chmod +x /tini
 
 COPY --from=builder /src/target/release/clearcut /app/
-# COPY --from=builder /src/target/release/import /app/clearcut-import
+COPY --from=builder /src/target/release/import /app/clearcut-import
 ENTRYPOINT ["/tini", "-v", "--", "/app/clearcut"]

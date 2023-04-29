@@ -132,7 +132,9 @@ pub async fn main() {
     }
 
     let app = axum::Router::new()
-        .route("/api/v1/upload", axum::routing::post(api::upload))
+    .route("/api/v1/upload", axum::routing::post(api::upload))
+    .route("/api/v1/upload/call", axum::routing::post(api::upload))
+    .route("/api/v1/upload/radio", axum::routing::post(api::radios::post_event))
         .route("/api/v1/stream", axum::routing::get(api::stream))
         .route("/api/v1/systems", axum::routing::get(api::systems::list))
         .route(
