@@ -206,7 +206,7 @@ impl Call {
                     ON calls.id = transcripts.call_id
                 WHERE system_id = $1
                     AND talkgroup_id = ANY($2)
-                    AND start_time > ((SELECT MAX(start_time) FROM calls) - 86400)
+                    AND start_time > (EXTRACT(EPOCH FROM (NOW() AT TIME ZONE 'UTC' - '24 HOURS'::INTERVAL))::INTEGER)
                 ORDER BY calls.start_time DESC",
             )
             .await
