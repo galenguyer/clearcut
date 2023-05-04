@@ -193,7 +193,7 @@ impl Call {
         Ok(Bytes::copy_from_slice(&buf))
     }
 
-    pub async fn list(system_id: &str, talkgroups: &[i32], pool: &Arc<Pool>) -> Vec<Call> {
+    pub async fn list(system_id: &str, talkgroups: &[i32], before_ts: &Option<i64>, pool: &Arc<Pool>) -> Vec<Call> {
         let postgres = pool.get().await.unwrap();
 
         let stmt = postgres
@@ -206,13 +206,29 @@ impl Call {
                     ON calls.id = transcripts.call_id
                 WHERE system_id = $1
                     AND talkgroup_id = ANY($2)
-                    AND start_time > (EXTRACT(EPOCH FROM (NOW() AT TIME ZONE 'UTC' - '24 HOURS'::INTERVAL))::INTEGER)
+                    AND (
+                        (
+                            $3::BIGINT IS NULL AND start_time > (
+                                EXTRACT(
+                                    EPOCH FROM (
+                                        NOW() AT TIME ZONE 'UTC' - '1 HOURS'::INTERVAL
+                                    )
+                                )::BIGINT
+                            )
+                        )
+                        OR
+                        (
+                            $3::BIGINT IS NOT NULL AND (
+                                start_time < $3::BIGINT AND start_time > ($3::BIGINT - EXTRACT(EPOCH FROM '1 hour'::INTERVAL)::BIGINT)
+                            )
+                        )
+                    )
                 ORDER BY calls.start_time DESC",
             )
             .await
             .unwrap();
         let rows = postgres
-            .query(&stmt, &[&system_id, &talkgroups])
+            .query(&stmt, &[&system_id, &talkgroups, &before_ts])
             .await
             .unwrap();
 
