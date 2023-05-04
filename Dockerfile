@@ -7,7 +7,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY benches/ benches/
 RUN cargo build --release
 COPY . /src/
-RUN touch src/main.rs && cargo build --release --no-default-features
+RUN touch src/main.rs && cargo build --release
 
 FROM docker.io/debian:bullseye
 RUN apt-get update && apt-get install ca-certificates -y && apt-get clean

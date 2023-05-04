@@ -24,24 +24,24 @@ async fn main() {
     if env::var("RUST_LOG").is_err() {
         env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_BIN_NAME")));
     }
-    // env_logger::init();
+    tracing_subscriber::fmt::init();
 
-    // log::info!("Starting Clearcut v{}", env!("CARGO_PKG_VERSION"));
+    tracing::info!("Starting Clearcut v{}", env!("CARGO_PKG_VERSION"));
 
-    // log::debug!("Starting PostgreSQL connection pool");
+    tracing::debug!("Starting PostgreSQL connection pool");
     // Ensure that the POSTGRES_URL environment variable is set
     if env::var("POSTGRES_URL").is_err() {
-        // log::error!("Missing environment variable: POSTGRES_URL");
+        tracing::error!("Missing environment variable: POSTGRES_URL");
         std::process::exit(1);
     }
     // Create a new PostgreSQL configuration from the POSTGRES_URL environment variable
     let pg_config =
         tokio_postgres::Config::from_str(&env::var("POSTGRES_URL").expect("POSTGRES_URL not set"))
             .unwrap();
-    // log::debug!(
-    //     "POSTGRES_URL: {}",
-    //     env::var("POSTGRES_URL").expect("POSTGRES_URL not set")
-    // );
+    tracing::debug!(
+        "POSTGRES_URL: {}",
+        env::var("POSTGRES_URL").expect("POSTGRES_URL not set")
+    );
     let mgr_config = ManagerConfig {
         recycling_method: deadpool_postgres::RecyclingMethod::Fast,
     };
@@ -49,11 +49,11 @@ async fn main() {
     let mgr = Manager::from_config(pg_config, NoTls, mgr_config);
     // Create a new PostgreSQL connection pool
     let pg_pool = Arc::new(Pool::builder(mgr).max_size(8).build().unwrap());
-    // log::info!("Connected to PostgreSQL");
+    tracing::info!("Connected to PostgreSQL");
 
     let systems = System::list(&pg_pool).await;
-    if let Err(_e) = systems {
-        // log::error!("Failed to list systems: {}", e);
+    if let Err(e) = systems {
+        tracing::error!("Failed to list systems: {}", e);
         std::process::exit(1);
     }
     let systems = systems.unwrap();
@@ -61,29 +61,29 @@ async fn main() {
     let cli = Cli::parse();
 
     if systems.iter().any(|system| system.id == cli.id) {
-        // log::error!("System already exists: {}", cli.id);
+        tracing::error!("System already exists: {}", cli.id);
     } else {
         let system = System::new(
             &cli.id,
             &cli.name.unwrap_or(cli.id.clone()),
             &cli.description.unwrap_or_default(),
         );
-        if let Err(_e) = system.save(&pg_pool).await {
-            // log::error!("Failed to save system: {}", e);
+        if let Err(e) = system.save(&pg_pool).await {
+            tracing::error!("Failed to save system: {}", e);
             std::process::exit(1);
         }
-        // log::info!("Created system: {}", cli.id);
+        tracing::info!("Created system: {}", cli.id);
     }
 
     if cli.talkgroup_file.is_some() {
         let talkgroups = Talkgroup::load_from_file(&cli.talkgroup_file.unwrap(), &cli.id);
-        let _tg_count = talkgroups.len();
+        let tg_count = talkgroups.len();
         for talkgroup in talkgroups {
-            if let Err(_e) = talkgroup.save(&pg_pool).await {
-                // log::error!("Failed to save talkgroup: {}", e);
+            if let Err(e) = talkgroup.save(&pg_pool).await {
+                tracing::error!("Failed to save talkgroup: {}", e);
                 std::process::exit(1);
             }
         }
-        // log::info!("Imported {} talkgroups", tg_count);
+        tracing::info!("Imported {} talkgroups", tg_count);
     }
 }

@@ -77,6 +77,6 @@ pub async fn post_event(
         ).into_response();
     }
 
-    tracing::debug!("saved radio event: {event:?}");
+    tracing::trace!("saved radio event: {event:?}");
     (StatusCode::OK, Json(json!({"message": "ok"}))).into_response()
 }
