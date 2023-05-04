@@ -193,42 +193,54 @@ impl Call {
         Ok(Bytes::copy_from_slice(&buf))
     }
 
-    pub async fn list(system_id: &str, talkgroups: &[i32], before_ts: &Option<i64>, pool: &Arc<Pool>) -> Vec<Call> {
+    pub async fn list(
+        system_id: &str,
+        talkgroups: &[i32],
+        before_ts: &Option<i64>,
+        after_ts: &Option<i64>,
+        pool: &Arc<Pool>,
+    ) -> Vec<Call> {
         let postgres = pool.get().await.unwrap();
 
-        let stmt = postgres
-            .prepare(
-                r"
-                SELECT calls.id, calls.talkgroup_id, calls.audio_file, calls.start_time, calls.end_time,
-                        calls.frequency, calls.emergency, transcripts.text, transcripts.parts
+        let stmt = postgres.prepare(r"
+            WITH max AS (
+                SELECT MAX(start_time) as time
                     FROM calls
-                LEFT OUTER JOIN transcripts
-                    ON calls.id = transcripts.call_id
                 WHERE system_id = $1
                     AND talkgroup_id = ANY($2)
-                    AND (
+                    AND ($3::BIGINT IS NULL OR start_time < $3::BIGINT)
+            ), min AS (
+                SELECT MIN(start_time) as time
+                    FROM calls
+                WHERE system_id = $1
+                    AND talkgroup_id = ANY($2)
+                    AND
+                    (
                         (
-                            $3::BIGINT IS NULL AND start_time > (
-                                EXTRACT(
-                                    EPOCH FROM (
-                                        NOW() AT TIME ZONE 'UTC' - '1 HOURS'::INTERVAL
-                                    )
-                                )::BIGINT
-                            )
-                        )
-                        OR
-                        (
-                            $3::BIGINT IS NOT NULL AND (
-                                start_time < $3::BIGINT AND start_time > ($3::BIGINT - EXTRACT(EPOCH FROM '1 hour'::INTERVAL)::BIGINT)
+                            $4::BIGINT IS NULL AND start_time > (
+                                SELECT time FROM max
+                            ) - EXTRACT(EPOCH FROM '1 hour'::INTERVAL)::BIGINT
+                        ) OR (
+                            $4::BIGINT IS NOT NULL AND start_time >= GREATEST(
+                                $4::BIGINT,
+                                (SELECT time FROM max) - EXTRACT(EPOCH FROM '1 day'::INTERVAL)::BIGINT
                             )
                         )
                     )
-                ORDER BY calls.start_time DESC",
             )
-            .await
-            .unwrap();
+            SELECT calls.id, calls.talkgroup_id, calls.audio_file, calls.start_time, calls.end_time,
+                    calls.frequency, calls.emergency, transcripts.text, transcripts.parts
+                FROM calls
+            LEFT OUTER JOIN transcripts
+                ON calls.id = transcripts.call_id
+            WHERE system_id = $1
+                AND talkgroup_id = ANY($2)
+                AND start_time <= (SELECT time FROM max)
+                AND start_time >= (SELECT time FROM min)
+            ORDER BY calls.start_time DESC
+        ").await.unwrap();
         let rows = postgres
-            .query(&stmt, &[&system_id, &talkgroups, &before_ts])
+            .query(&stmt, &[&system_id, &talkgroups, &before_ts, &after_ts])
             .await
             .unwrap();
 
@@ -255,6 +267,7 @@ impl Call {
             })
             .collect();
 
+        // TODO: sources and frequencies need to be updated to use the above query style
         let stmt = postgres
             .prepare(
                 r"
@@ -291,7 +304,6 @@ impl Call {
                 });
             }
         }
-
 
         let stmt = postgres
             .prepare(

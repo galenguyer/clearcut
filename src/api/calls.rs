@@ -30,6 +30,7 @@ pub async fn list(
     let system = system.unwrap();
     let talkgroup = talkgroup.unwrap();
     let before_ts = params.get("before_ts").map(|s| s.parse::<i64>().unwrap());
+    let after_ts = params.get("after_ts").map(|s| s.parse::<i64>().unwrap());
 
     tracing::debug!(
         ip = client_ip.unwrap().to_string(),
@@ -42,7 +43,7 @@ pub async fn list(
         .split(',')
         .map(|s| s.parse::<i32>().unwrap())
         .collect::<Vec<i32>>();
-    let calls = clearcut::Call::list(system, &talkgroups, &before_ts, &pool).await;
+    let calls = clearcut::Call::list(system, &talkgroups, &before_ts, &after_ts, &pool).await;
 
     Json(json!(calls))
 }
