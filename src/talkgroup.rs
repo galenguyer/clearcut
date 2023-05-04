@@ -55,17 +55,14 @@ impl Talkgroup {
     ) -> Result<Talkgroup, PoolError> {
         let postgres = pool.get().await.unwrap();
 
-        let stmt = postgres
-            .prepare(
-                r"
-                SELECT system_id, talkgroups.id, talkgroups.name, talkgroups.description, tag, category, mode,
-                transcribe, prompt, systems.default_prompt, last_seen, hidden
-                    FROM talkgroups
-                    INNER JOIN systems
-                        ON talkgroups.system_id = systems.id
-                    WHERE system_id = $1 AND talkgroups.id = $2",
-            )
-            .await?;
+        let stmt = postgres.prepare(r"
+            SELECT system_id, talkgroups.id, talkgroups.name, talkgroups.description, tag, category, mode,
+                transcribe, prompt, systems.default_prompt, last_seen, talkgroups.hidden
+            FROM talkgroups
+            INNER JOIN systems
+                ON talkgroups.system_id = systems.id
+            WHERE system_id = $1 AND talkgroups.id = $2
+        ").await?;
         let row = postgres
             .query_one(&stmt, &[&system_id, &talkgroup_id])
             .await?;
@@ -88,14 +85,13 @@ impl Talkgroup {
     pub async fn save(&self, pool: &Arc<Pool>) -> Result<(), PoolError> {
         let postgres = pool.get().await.unwrap();
 
-        let stmt = postgres
-            .prepare(
-                r"INSERT INTO talkgroups (system_id, id, name, description, tag, category, mode, transcribe, prompt)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (system_id, id) DO
-            UPDATE
-            SET name = $3, description = $4, tag = $5, category = $6, mode = $7, transcribe = $8, prompt = $9"
-            )
-            .await?;
+        let stmt = postgres.prepare(r"
+            INSERT INTO talkgroups (system_id, id, name, description, tag, category, mode, transcribe, prompt)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT (system_id, id) DO
+                UPDATE SET name = $3, description = $4, tag = $5, category = $6, mode = $7,
+                    transcribe = $8, prompt = $9
+        ").await?;
         postgres
             .execute(
                 &stmt,
@@ -124,34 +120,20 @@ impl Talkgroup {
         let postgres = pool.get().await.unwrap();
         let mut talkgroups = Vec::new();
 
-        let stmt = if active_only {
-            postgres
-                .prepare(
-                    r"
-                    SELECT id, name, description, category, transcribe, last_seen
-                        FROM talkgroups
-                    WHERE system_id = $1
-                        AND last_seen > now() - interval '1 day'
-                        AND hidden = 'f'
-                    ORDER BY name ASC
-                    ",
-                )
-                .await?
-        } else {
-            postgres
-                .prepare(
-                    r"
-                    SELECT id, name, description, category, transcribe, last_seen
-                        FROM talkgroups
-                    WHERE system_id = $1
-                        AND hidden = 'f'
-                    ORDER BY name ASC
-                    ",
-                )
-                .await?
-        };
+        let stmt = postgres
+            .prepare(
+                r"
+            SELECT id, name, description, category, transcribe, last_seen
+                FROM talkgroups
+            WHERE system_id = $1
+                AND ($2::bool = 'f'::bool OR last_seen > (now() - '1 day'::interval))
+                AND hidden = 'f'::bool
+            ORDER BY name ASC
+        ",
+            )
+            .await?;
 
-        let rows = postgres.query(&stmt, &[&system_id]).await?;
+        let rows = postgres.query(&stmt, &[&system_id, &active_only]).await?;
 
         for row in rows {
             let talkgroup = Talkgroup {
