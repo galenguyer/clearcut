@@ -1,6 +1,6 @@
 use crate::api::stream::Event;
 use axum::Extension;
-use clearcut::snowflake::SnowflakeGenerator;
+use snowflake::SnowflakeGenerator;
 use clearcut::transcribe::TranscriptionClient;
 use deadpool_postgres::{Manager, ManagerConfig, Pool};
 use rusoto_core::Region;
