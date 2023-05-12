@@ -20,12 +20,8 @@ pub async fn upload(
     Extension(transcription_client): Extension<Option<Arc<TranscriptionClient>>>,
     Extension(event_tx): Extension<Arc<broadcast::Sender<Event>>>,
     ClientIp(client_ip): ClientIp,
-    #[cfg(feature = "datadog")] Extension(ddstats): Extension<Arc<dogstatsd::Client>>,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
-    #[cfg(feature = "datadog")]
-    let t0 = std::time::Instant::now();
-
     let mut call = clearcut::Call {
         id: {
             let mut snowflake_generator = snowflake_generator.lock().unwrap();
@@ -228,8 +224,6 @@ pub async fn upload(
             "error sending upload event"
         ),
     }
-    #[cfg(feature = "datadog")]
-    let t1 = std::time::Instant::now();
 
     tracing::info!(
         id = call.id,
@@ -237,18 +231,6 @@ pub async fn upload(
         talkgroup = call.talkgroup,
         "processed call"
     );
-    #[cfg(feature = "datadog")]
-    if let Err(e) = ddstats.incr("clearcut.calls.processed", ["env:production"]) {
-        tracing::error!("{:?}", e)
-    }
-    #[cfg(feature = "datadog")]
-    if let Err(e) = ddstats.timing(
-        "clearcut.calls.processed.duration",
-        (t1 - t0).as_millis() as i64,
-        ["env:production"],
-    ) {
-        tracing::error!("{:?}", e)
-    }
 
     if let Ok(talkgroup) = talkgroup {
         if !talkgroup.transcribe {

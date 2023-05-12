@@ -12,9 +12,6 @@ use tokio::sync::broadcast;
 use tokio_postgres::NoTls;
 use tower_http::trace::TraceLayer;
 
-#[cfg(feature = "json")]
-use tracing_subscriber::filter::EnvFilter;
-
 mod api;
 
 #[tokio::main]
@@ -24,26 +21,7 @@ pub async fn main() {
         env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_BIN_NAME")));
     }
 
-    #[cfg(feature = "json")]
-    tracing_subscriber::fmt()
-        .json()
-        .with_env_filter(EnvFilter::from_default_env())
-        .flatten_event(true)
-        .init();
-
-    #[cfg(not(feature = "json"))]
     tracing_subscriber::fmt::init();
-
-    #[cfg(feature = "datadog")]
-    let ddstats = Arc::new(
-        dogstatsd::Client::new(
-            dogstatsd::OptionsBuilder::new()
-                .to_addr("dd-agent:8125".into())
-                .from_addr("0.0.0.0:0".into())
-                .build(),
-        )
-        .unwrap(),
-    );
 
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting clearcut");
 
@@ -152,9 +130,6 @@ pub async fn main() {
         .layer(Extension(snowflake_generator))
         .layer(Extension(transcription_client))
         .layer(Extension(tx));
-
-    #[cfg(feature = "datadog")]
-    let app = app.layer(Extension(ddstats));
 
     let bind_address: SocketAddr = env::var("BIND_ADDRESS")
         .unwrap_or_else(|_| String::from("0.0.0.0:8080"))
