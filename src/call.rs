@@ -267,6 +267,8 @@ impl Call {
             })
             .collect();
 
+        let call_ids = calls.iter().map(|call| call.id.clone()).collect::<Vec<String>>();
+
         // TODO: sources and frequencies need to be updated to use the above query style
         let stmt = postgres
             .prepare(
@@ -275,15 +277,13 @@ impl Call {
                     FROM calls
                 LEFT OUTER JOIN sources
                     ON calls.id = sources.call_id
-                WHERE system_id = $1
-                    AND talkgroup_id = ANY($2)
-                    AND start_time > ((SELECT MAX(start_time) FROM calls) - 86400)
+                WHERE calls.id = ANY($1)
                 ORDER BY calls.start_time DESC",
             )
             .await
             .unwrap();
         let rows = postgres
-            .query(&stmt, &[&system_id, &talkgroups])
+            .query(&stmt, &[&call_ids])
             .await
             .unwrap();
 
@@ -313,15 +313,13 @@ impl Call {
                     FROM calls
                 LEFT OUTER JOIN frequencies
                     ON calls.id = frequencies.call_id
-                WHERE system_id = $1
-                    AND talkgroup_id = ANY($2)
-                    AND start_time > ((SELECT MAX(start_time) FROM calls) - 86400)
+                WHERE calls.id = ANY($1)
                 ORDER BY calls.start_time DESC",
             )
             .await
             .unwrap();
         let rows = postgres
-            .query(&stmt, &[&system_id, &talkgroups])
+            .query(&stmt, &[&call_ids])
             .await
             .unwrap();
 
