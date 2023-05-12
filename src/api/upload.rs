@@ -223,7 +223,7 @@ pub async fn upload(
             return "ALREADY UPLOADED";
         }
         for existing_call in similar_calls {
-            if existing_call.start_time > call.start_time && existing_call.end_time < call.end_time
+            if existing_call.start_time >= call.start_time && existing_call.end_time <= call.end_time
             {
                 tracing::info!(
                     id = call.id,
@@ -239,7 +239,7 @@ pub async fn upload(
     }
 
     let new = match call.save(&pool).await {
-        Ok(new) => new,
+        Ok(new) => new || !replaces_call_ids.is_empty(),
         Err(e) => {
             tracing::error!(error = format!("{e}"), "error saving call");
             return "ERR";

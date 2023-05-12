@@ -392,7 +392,7 @@ impl Call {
         let mut postgres = pool.get().await.unwrap();
         let trans = postgres.transaction().await.unwrap();
 
-        let stmt = trans.prepare(r"UDPATE calls SET deleted = 't' WHERE id = $1").await.unwrap();
+        let stmt = trans.prepare(r"UPDATE calls SET deleted = 't' WHERE id = $1").await.unwrap();
         trans.execute(&stmt, &[&self.id]).await?;
 
         Ok(())
@@ -411,7 +411,7 @@ pub async fn find_similiar(
             FROM calls
         WHERE system_id = $1
             AND talkgroup_id = $2
-            AND start_time >= ($3::BIGINT - 2)
+            AND start_time >= ($3::BIGINT - 120)
             AND end_time <= ($3::BIGINT + 120)
             AND deleted = 'f'
         ORDER BY calls.start_time DESC
