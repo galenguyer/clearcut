@@ -237,6 +237,7 @@ impl Call {
                 AND talkgroup_id = ANY($2)
                 AND start_time <= (SELECT time FROM max)
                 AND start_time >= (SELECT time FROM min)
+                AND calls.deleted = 'f'
             ORDER BY calls.start_time DESC
         ").await.unwrap();
         let rows = postgres
@@ -355,7 +356,9 @@ impl Call {
                     FROM calls
                 LEFT OUTER JOIN transcripts
                     ON calls.id = transcripts.call_id
-                WHERE calls.id = $1"
+                WHERE calls.id = $1
+                    AND calls.deleted = 'f'
+                "
             )
             .await
             .unwrap();
@@ -384,4 +387,57 @@ impl Call {
             Err(_) => None,
         }
     }
+
+    pub async fn delete(self: Call, pool: &Arc<Pool>) -> Result<(), PoolError> {
+        let mut postgres = pool.get().await.unwrap();
+        let trans = postgres.transaction().await.unwrap();
+
+        let stmt = trans.prepare(r"UDPATE calls SET deleted = 't' WHERE id = $1").await.unwrap();
+        trans.execute(&stmt, &[&self.id]).await?;
+
+        Ok(())
+    }
 }
+
+pub async fn find_similiar(
+    call: &Call,
+    pool: &Arc<Pool>,
+) -> Vec<Call> {
+    let postgres = pool.get().await.unwrap();
+
+    let stmt = postgres.prepare(r"
+        SELECT calls.id, calls.talkgroup_id, calls.audio_file, calls.start_time, calls.end_time,
+                calls.frequency, calls.emergency
+            FROM calls
+        WHERE system_id = $1
+            AND talkgroup_id = $2
+            AND start_time >= ($3::BIGINT - 2)
+            AND end_time <= ($3::BIGINT + 120)
+            AND deleted = 'f'
+        ORDER BY calls.start_time DESC
+    ").await.unwrap();
+    let rows = postgres
+        .query(&stmt, &[&call.system_id, &call.talkgroup, &call.start_time])
+        .await
+        .unwrap();
+
+    let calls: Vec<Call> = rows
+        .iter()
+        .map(|row| Call {
+            id: row.get::<usize, String>(0).parse().unwrap(),
+            system_id: call.system_id.clone(),
+            talkgroup: row.get(1),
+            audio_file: row.get(2),
+            start_time: row.get(3),
+            end_time: row.get(4),
+            frequency: row.get(5),
+            emergency: row.get(6),
+            transcript: None,
+            audio_data: Bytes::new(),
+            source_list: Vec::new(),
+            frequency_list: Vec::new(),
+        })
+        .collect();
+    calls
+}
+
