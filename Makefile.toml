@@ -1,9 +1,0 @@
-[tasks.bench]
-clear = true
-dependencies = [
-    "bench-snowflake",
-]
-
-[tasks.bench-snowflake]
-command = "cargo"
-args = ["bench", "--bench", "snowflake", "--", "--warm-up-time=1"]

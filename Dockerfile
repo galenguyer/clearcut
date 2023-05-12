@@ -4,7 +4,6 @@ ENV CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse
 WORKDIR /src/
 RUN cargo init --bin
 COPY Cargo.toml Cargo.lock ./
-COPY benches/ benches/
 RUN cargo build --release
 COPY . /src/
 RUN touch src/main.rs && cargo build --release
