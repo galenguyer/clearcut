@@ -74,8 +74,12 @@ pub async fn main() {
         Err(_e) => None,
     };
 
-    let (tx, mut rx) = broadcast::channel::<api::stream::Event>(16);
-    let tx = Arc::new(tx);
+    let (event_tx, mut event_rx) = broadcast::channel::<api::stream::Event>(16);
+    let event_tx = Arc::new(event_tx);
+
+
+    let (logs_tx, _logs_rx) = broadcast::channel::<api::logs::LogEvent>(16);
+    let logs_tx = Arc::new(logs_tx);
 
     if env::var("NTFY_URL").is_ok() && env::var("NTFY_TOKEN").is_ok() {
         let ntfy_url = env::var("NTFY_URL").unwrap();
@@ -85,7 +89,7 @@ pub async fn main() {
         tracing::info!("ntfy enabled");
 
         tokio::spawn(async move {
-            while let Ok(event) = rx.recv().await {
+            while let Ok(event) = event_rx.recv().await {
                 match &event {
                     Event::Transcript(e) => {
                         if let Err(err) = client
@@ -110,9 +114,9 @@ pub async fn main() {
     }
 
     let app = axum::Router::new()
-    .route("/api/v1/upload", axum::routing::post(api::upload))
-    .route("/api/v1/upload/call", axum::routing::post(api::upload))
-    .route("/api/v1/upload/radio", axum::routing::post(api::radios::post_event))
+        .route("/api/v1/upload", axum::routing::post(api::upload))
+        .route("/api/v1/upload/call", axum::routing::post(api::upload))
+        .route("/api/v1/upload/radio", axum::routing::post(api::radios::post_event))
         .route("/api/v1/stream", axum::routing::get(api::stream))
         .route("/api/v1/systems", axum::routing::get(api::systems::list))
         .route(
@@ -124,12 +128,14 @@ pub async fn main() {
             "/api/v1/calls/transcribe",
             axum::routing::post(api::calls::transcribe),
         )
+        .route("/api/v1/logs/live", axum::routing::get(api::logs::live))
         .layer(TraceLayer::new_for_http())
         .layer(Extension(pg_pool))
         .layer(Extension(s3_client))
         .layer(Extension(snowflake_generator))
         .layer(Extension(transcription_client))
-        .layer(Extension(tx));
+        .layer(Extension(event_tx))
+        .layer(Extension(logs_tx));
 
     let bind_address: SocketAddr = env::var("BIND_ADDRESS")
         .unwrap_or_else(|_| String::from("0.0.0.0:8080"))

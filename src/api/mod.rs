@@ -6,3 +6,4 @@ pub mod calls;
 pub mod systems;
 pub mod talkgroups;
 pub mod radios;
+pub mod logs;
