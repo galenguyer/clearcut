@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use deadpool_postgres::{Pool, PoolError};
 use serde::Serialize;
 use std::sync::Arc;
@@ -15,7 +14,7 @@ pub struct Talkgroup {
     pub category: String,
     pub mode: String,
     pub transcribe: bool,
-    pub last_seen: Option<DateTime<Utc>>,
+    pub last_seen: Option<i64>,
     #[serde(skip_serializing)]
     pub prompt: Option<String>,
     #[serde(skip_serializing)]
@@ -126,7 +125,7 @@ impl Talkgroup {
             SELECT id, name, description, category, transcribe, last_seen
                 FROM talkgroups
             WHERE system_id = $1
-                AND ($2::bool = 'f'::bool OR last_seen > (now() - '1 day'::interval))
+                AND ($2::bool = 'f'::bool OR last_seen > (extract(epoch from now())::bigint - 86400))
                 AND hidden = 'f'::bool
             ORDER BY name ASC
         ",
