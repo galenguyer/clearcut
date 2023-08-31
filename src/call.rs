@@ -121,33 +121,6 @@ impl Call {
                 .await?;
         }
 
-        let stmt = trans
-            .prepare(
-                r"
-            INSERT INTO frequencies (call_id, frequency, time, pos, len, error_count, spike_count)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
-            ON CONFLICT (call_id, frequency, time) DO UPDATE
-                SET pos = $4, len = $5, error_count = $6, spike_count = $7;
-            ",
-            )
-            .await?;
-        for frequency in &self.frequency_list {
-            trans
-                .execute(
-                    &stmt,
-                    &[
-                        &call_id,
-                        &frequency.frequency,
-                        &frequency.time,
-                        &frequency.position,
-                        &frequency.length,
-                        &frequency.error_count,
-                        &frequency.spike_count,
-                    ],
-                )
-                .await?;
-        }
-
         trans.commit().await?;
         Ok(self.id == call_id)
     }
@@ -270,7 +243,7 @@ impl Call {
 
         let call_ids = calls.iter().map(|call| call.id.clone()).collect::<Vec<String>>();
 
-        // TODO: sources and frequencies need to be updated to use the above query style
+        // TODO: sources need to be updated to use the above query style
         let stmt = postgres
             .prepare(
                 r"
@@ -302,42 +275,6 @@ impl Call {
                     emergency: row.get(4),
                     signal_system: row.get(5),
                     tag: row.get(6),
-                });
-            }
-        }
-
-        let stmt = postgres
-            .prepare(
-                r"
-                SELECT calls.id, frequencies.frequency, frequencies.time, frequencies.pos, frequencies.len,
-                        frequencies.error_count, frequencies.spike_count
-                    FROM calls
-                LEFT OUTER JOIN frequencies
-                    ON calls.id = frequencies.call_id
-                WHERE calls.id = ANY($1)
-                ORDER BY calls.start_time DESC",
-            )
-            .await
-            .unwrap();
-        let rows = postgres
-            .query(&stmt, &[&call_ids])
-            .await
-            .unwrap();
-
-        for row in rows {
-            let call_id: String = row.get(0);
-            let freq: Option<i64> = row.get(1);
-            if freq.is_none() {
-                continue;
-            }
-            if let Some(call) = calls.iter_mut().find(|call| call.id == call_id) {
-                call.frequency_list.push(Frequency {
-                    frequency: row.get(1),
-                    time: row.get(2),
-                    position: row.get(3),
-                    length: row.get(4),
-                    error_count: row.get(5),
-                    spike_count: row.get(6),
                 });
             }
         }

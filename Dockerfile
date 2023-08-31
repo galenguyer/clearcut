@@ -1,4 +1,4 @@
-FROM docker.io/rust:1.69-bullseye AS builder
+FROM docker.io/rust:1.72-bullseye AS builder
 ENV CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse
 # ENV CARGO_TARGET_DIR=/target
 WORKDIR /src/
