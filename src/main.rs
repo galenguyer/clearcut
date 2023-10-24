@@ -63,7 +63,7 @@ pub async fn main() {
     let snowflake_generator = Arc::new(Mutex::new(SnowflakeGenerator::new(0, 0)));
 
     let transcription_client = match env::var("OPENAI_API_KEY") {
-        Ok(api_key) => {
+        Ok(api_key) if !api_key.is_empty() => {
             tracing::info!("Using OpenAI Whisper for transcription");
             Some(Arc::new(TranscriptionClient::new(
                 &api_key,
@@ -71,7 +71,7 @@ pub async fn main() {
                     .unwrap_or("https://api.openai.com/v1/audio/transcriptions".to_string()),
             )))
         }
-        Err(_e) => None,
+        _ => None,
     };
 
     let (event_tx, mut event_rx) = broadcast::channel::<api::stream::Event>(16);
