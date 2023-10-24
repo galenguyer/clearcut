@@ -33,7 +33,7 @@ pub async fn upload(
         ..Default::default()
     };
 
-    tracing::debug!(ip = client_ip.unwrap().to_string(), "upload");
+    tracing::debug!(ip = client_ip.unwrap().to_string(), id = call.id, "upload");
     let mut historical = false;
     let mut api_key: Option<String> = None;
 
@@ -72,6 +72,7 @@ pub async fn upload(
                 if value != "0" && value != "1" {
                     tracing::error!(
                         ip = client_ip.unwrap().to_string(),
+                        id = call.id,
                         "invalid emergency value {value}"
                     );
                 }
@@ -124,6 +125,7 @@ pub async fn upload(
                     Err(e) => {
                         tracing::error!(
                             ip = client_ip.unwrap().to_string(),
+                            id = call.id,
                             "invalid freq_list: {}",
                             e
                         );
@@ -144,6 +146,7 @@ pub async fn upload(
                 };
                 tracing::debug!(
                     ip = client_ip.unwrap().to_string(),
+                    id = call.id,
                     "unknown upload field {field_name} with value {value}",
                 )
             }
@@ -151,23 +154,23 @@ pub async fn upload(
     }
 
     if call.system_id.is_empty() {
-        tracing::error!(ip = client_ip.unwrap().to_string(), "missing api token");
+        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing api token");
         return "ERR";
     }
     if call.talkgroup == 0 {
-        tracing::error!(ip = client_ip.unwrap().to_string(), "missing talkgroup");
+        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing talkgroup");
         return "ERR";
     }
     if call.audio_data.is_empty() {
-        tracing::error!(ip = client_ip.unwrap().to_string(), "missing audio data");
+        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing audio data");
         return "ERR";
     }
     if call.start_time == 0 {
-        tracing::error!(ip = client_ip.unwrap().to_string(), "missing start time");
+        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing start time");
         return "ERR";
     }
     if call.end_time == 0 {
-        tracing::error!(ip = client_ip.unwrap().to_string(), "missing stop time");
+        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing stop time");
         return "ERR";
     }
 
@@ -179,7 +182,7 @@ pub async fn upload(
     let new = match call.save(&pool).await {
         Ok(new) => new,
         Err(e) => {
-            tracing::error!(error = format!("{e}"), "error saving call");
+            tracing::error!(id = call.id, "error saving call");
             let _ = logs_tx.send(LogEvent {
                 api_key: api_key.clone().unwrap_or_default(),
                 text: format!(
