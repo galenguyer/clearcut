@@ -203,7 +203,7 @@ pub async fn upload(
                     break;
                 }
                 Err(e) => {
-                    tracing::error!(id = call.id, "error uploading call: {e} (try {retry})");
+                    tracing::warn!(id = call.id, "error uploading call (try {retry})");
                     let _ = logs_tx.send(LogEvent {
                         api_key: api_key.clone().unwrap_or_default(),
                         text: format!(
