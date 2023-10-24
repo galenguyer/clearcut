@@ -19,5 +19,6 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update -y \
 WORKDIR /app/
 
 COPY --from=builder /src/target/release/clearcut /app/
+# COPY --from=builder /src/target/release/prune-calls /app/prune-calls
 # COPY --from=builder /src/target/release/import /app/clearcut-import
 ENTRYPOINT ["/usr/bin/tini", "-v", "--", "/app/clearcut"]

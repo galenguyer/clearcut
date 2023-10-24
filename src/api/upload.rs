@@ -176,98 +176,8 @@ pub async fn upload(
         call.system_id, call.talkgroup, call.start_time
     );
 
-    let mut replaces_call_ids = Vec::new();
-    let similar_calls = clearcut::call::find_similiar(&call, &pool).await;
-    if !historical && !similar_calls.is_empty() {
-        tracing::debug!(
-            id = call.id,
-            system = call.system_id,
-            talkgroup = call.talkgroup,
-            "found {count} similar calls",
-            count = similar_calls.len()
-        );
-        for existing_call in similar_calls.iter() {
-            if existing_call.start_time == call.start_time
-                && existing_call.end_time == call.end_time
-            {
-                tracing::info!(
-                    id = call.id,
-                    system = call.system_id,
-                    talkgroup = call.talkgroup,
-                    "found identical call {existing_call_id}",
-                    existing_call_id = existing_call.id
-                );
-                let _ = logs_tx.send(LogEvent {
-                    api_key: api_key.clone().unwrap_or_default(),
-                    text: format!(
-                        "found identical call {} id={} talkgroup={}",
-                        existing_call.id, call.id, call.talkgroup
-                    ),
-                });
-                return "ALREADY UPLOADED";
-            }
-            if existing_call.start_time <= call.start_time
-                && existing_call.end_time >= call.end_time
-            {
-                tracing::info!(
-                    id = call.id,
-                    system = call.system_id,
-                    talkgroup = call.talkgroup,
-                    "found call {existing_call_id} that contains this call",
-                    existing_call_id = existing_call.id
-                );
-                let _ = logs_tx.send(LogEvent {
-                    api_key: api_key.clone().unwrap_or_default(),
-                    text: format!(
-                        "found call {} that contains this call id={} talkgroup={}",
-                        existing_call.id, call.id, call.talkgroup
-                    ),
-                });
-                return "ALREADY UPLOADED";
-            }
-        }
-        // TODO: this is very broken oops
-        // if similar_calls
-        //     .iter()
-        //     .any(|ex_call| ex_call.start_time < call.start_time)
-        //     && similar_calls
-        //         .iter()
-        //         .any(|ex_call| ex_call.end_time > call.end_time)
-        // {
-        //     tracing::info!(
-        //         id = call.id,
-        //         system = call.system_id,
-        //         talkgroup = call.talkgroup,
-        //         "found split calls that contains this call"
-        //     );
-        //     return "ALREADY UPLOADED";
-        // }
-        for existing_call in similar_calls {
-            if existing_call.start_time >= call.start_time
-                && existing_call.end_time <= call.end_time
-            {
-                tracing::info!(
-                    id = call.id,
-                    system = call.system_id,
-                    talkgroup = call.talkgroup,
-                    "deleting call {existing_call_id} that is contained by this call",
-                    existing_call_id = existing_call.id
-                );
-                let _ = logs_tx.send(LogEvent {
-                    api_key: api_key.clone().unwrap_or_default(),
-                    text: format!(
-                        "deleting call {} that is contained by this call id={} talkgroup={}",
-                        existing_call.id, call.id, call.talkgroup
-                    ),
-                });
-                replaces_call_ids.push(existing_call.id.clone());
-                existing_call.delete(&pool).await.unwrap();
-            }
-        }
-    }
-
     let new = match call.save(&pool).await {
-        Ok(new) => new || !replaces_call_ids.is_empty(),
+        Ok(new) => new,
         Err(e) => {
             tracing::error!(error = format!("{e}"), "error saving call");
             let _ = logs_tx.send(LogEvent {
@@ -323,7 +233,7 @@ pub async fn upload(
         start_time: call.start_time,
         end_time: call.end_time,
         audio_file: call.audio_file.clone(),
-        replaces_call_ids,
+        replaces_call_ids: Vec::new(),
     })) {
         Ok(rcount) => {
             tracing::debug!(id = call.id, recievers = rcount - 1, "sent upload event");
