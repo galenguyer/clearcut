@@ -191,10 +191,12 @@ pub async fn upload(
         }
     };
     if new {
+        let mut upload_failed = true;
         for retry in 1..=5 {
             match call.upload(&s3_client).await {
                 Ok(_) => {
                     tracing::debug!(id = call.id, "uploaded call");
+                    upload_failed = false;
                     break;
                 }
                 Err(e) => {
@@ -209,6 +211,12 @@ pub async fn upload(
                 }
             }
         }
+        if upload_failed {
+            tracing::error!(id = call.id, "failed to upload call");
+            return "ERR";
+        }
+    } else {
+        return "ALREADY RECEIVED";
     }
 
     let talkgroup = Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
@@ -221,9 +229,9 @@ pub async fn upload(
         "saved call"
     );
 
-    if historical || !new {
+    if historical {
         tracing::debug!(id = call.id, "skipping processing for historical call");
-        return "ALREADY RECEIVED";
+        return "DONE WITH HISTORICAL CALL";
     }
 
     match event_tx.send(Event::Upload(UploadEvent {
@@ -261,13 +269,16 @@ pub async fn upload(
 
     if let Ok(talkgroup) = talkgroup {
         if !talkgroup.transcribe {
-            return "OK";
-        }
-        if transcription_client.is_none() {
-            return "OK";
+            return "PROCESSED CALL";
         }
 
-        let transcription_client = transcription_client.unwrap();
+        let transcription_client = match transcription_client {
+            Some(c) => c,
+            None => {
+                tracing::warn!(id = call.id, "transcription client not configured");
+                return "OK BUT TRANSCRIPTION NOT CONFIGURED";
+            }
+        };
         tracing::debug!(id = call.id, "starting transcription");
 
         match transcription_client
@@ -282,7 +293,7 @@ pub async fn upload(
                         error = format!("{}", e),
                         "error saving transcript"
                     );
-                    return "ERR";
+                    return "ERR SAVING TRANSCRIPT";
                 }
                 tracing::info!(
                     id = call.id,
