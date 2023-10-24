@@ -12,8 +12,6 @@ use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
-use super::logs::LogEvent;
-
 #[allow(clippy::too_many_arguments)]
 pub async fn upload(
     Extension(pool): Extension<Arc<Pool>>,
@@ -21,7 +19,6 @@ pub async fn upload(
     Extension(snowflake_generator): Extension<Arc<Mutex<SnowflakeGenerator>>>,
     Extension(transcription_client): Extension<Option<Arc<TranscriptionClient>>>,
     Extension(event_tx): Extension<Arc<broadcast::Sender<Event>>>,
-    Extension(logs_tx): Extension<Arc<broadcast::Sender<LogEvent>>>,
     ClientIp(client_ip): ClientIp,
     mut multipart: Multipart,
 ) -> impl IntoResponse {
@@ -35,7 +32,6 @@ pub async fn upload(
 
     tracing::debug!(ip = client_ip.unwrap().to_string(), id = call.id, "upload");
     let mut historical = false;
-    let mut api_key: Option<String> = None;
 
     while let Some(field) = multipart.next_field().await.unwrap() {
         let field_name = field.name().unwrap().to_string();
@@ -45,7 +41,6 @@ pub async fn upload(
             "call" => call.audio_data = field_data,
             "api_key" => {
                 let key = String::from_utf8(field_data.to_vec()).unwrap();
-                api_key = Some(key.clone());
                 let system = clearcut::System::from_api_key(&key, &pool).await.unwrap();
                 call.system_id = system.id;
             }
@@ -181,15 +176,8 @@ pub async fn upload(
 
     let new = match call.save(&pool).await {
         Ok(new) => new,
-        Err(e) => {
+        Err(_e) => {
             tracing::error!(id = call.id, "error saving call");
-            let _ = logs_tx.send(LogEvent {
-                api_key: api_key.clone().unwrap_or_default(),
-                text: format!(
-                    "error saving call: {e} id={} talkgroup={}",
-                    call.id, call.talkgroup
-                ),
-            });
             return "ERR";
         }
     };
@@ -202,15 +190,8 @@ pub async fn upload(
                     upload_failed = false;
                     break;
                 }
-                Err(e) => {
+                Err(_e) => {
                     tracing::warn!(id = call.id, "error uploading call (try {retry})");
-                    let _ = logs_tx.send(LogEvent {
-                        api_key: api_key.clone().unwrap_or_default(),
-                        text: format!(
-                            "error uploading call: {e} (try {retry}) id={} talkgroup={}",
-                            call.id, call.talkgroup
-                        ),
-                    });
                 }
             }
         }
@@ -262,13 +243,6 @@ pub async fn upload(
         talkgroup = call.talkgroup,
         "processed call"
     );
-    let _ = logs_tx.send(LogEvent {
-        api_key: api_key.clone().unwrap_or_default(),
-        text: format!(
-            "processed call id={} talkgroup={}",
-            call.id, call.talkgroup
-        ),
-    });
 
     if let Ok(talkgroup) = talkgroup {
         if !talkgroup.transcribe {
@@ -304,13 +278,6 @@ pub async fn upload(
                     talkgroup = call.talkgroup,
                     "transcribed call"
                 );
-                let _ = logs_tx.send(LogEvent {
-                    api_key: api_key.clone().unwrap_or_default(),
-                    text: format!(
-                        "transcribed call id={} talkgroup={}",
-                        call.id, call.talkgroup
-                    ),
-                });
                 match event_tx.send(Event::Transcript(TranscriptEvent {
                     call_id: call.id.to_string(),
                     audio_file: call.audio_file.clone(),
@@ -342,13 +309,6 @@ pub async fn upload(
                     error = format!("{e}"),
                     "error transcribing call"
                 );
-                let _ = logs_tx.send(LogEvent {
-                    api_key: api_key.clone().unwrap_or_default(),
-                    text: format!(
-                        "error transcribing call: {e} id={} talkgroup={}",
-                        call.id, call.talkgroup
-                    ),
-                });
             }
         }
     }

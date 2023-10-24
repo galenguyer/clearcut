@@ -77,10 +77,6 @@ pub async fn main() {
     let (event_tx, mut event_rx) = broadcast::channel::<api::stream::Event>(16);
     let event_tx = Arc::new(event_tx);
 
-
-    let (logs_tx, _logs_rx) = broadcast::channel::<api::logs::LogEvent>(16);
-    let logs_tx = Arc::new(logs_tx);
-
     if env::var("NTFY_URL").is_ok() && env::var("NTFY_TOKEN").is_ok() {
         let ntfy_url = env::var("NTFY_URL").unwrap();
         let ntfy_token = env::var("NTFY_TOKEN").unwrap();
@@ -128,14 +124,12 @@ pub async fn main() {
             "/api/v1/calls/transcribe",
             axum::routing::post(api::calls::transcribe),
         )
-        .route("/api/v1/logs/live", axum::routing::get(api::logs::live))
         .layer(TraceLayer::new_for_http())
         .layer(Extension(pg_pool))
         .layer(Extension(s3_client))
         .layer(Extension(snowflake_generator))
         .layer(Extension(transcription_client))
-        .layer(Extension(event_tx))
-        .layer(Extension(logs_tx));
+        .layer(Extension(event_tx));
 
     let bind_address: SocketAddr = env::var("BIND_ADDRESS")
         .unwrap_or_else(|_| String::from("0.0.0.0:8080"))
