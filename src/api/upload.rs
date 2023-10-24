@@ -223,7 +223,7 @@ pub async fn upload(
 
     if historical || !new {
         tracing::debug!(id = call.id, "skipping processing for historical call");
-        return "OK";
+        return "ALREADY RECEIVED";
     }
 
     match event_tx.send(Event::Upload(UploadEvent {
