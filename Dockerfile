@@ -1,10 +1,7 @@
-FROM docker.io/rust:1.69-bullseye AS builder
-ENV CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse
-# ENV CARGO_TARGET_DIR=/target
+FROM docker.io/rust:1.72-bullseye AS builder
 WORKDIR /src/
 RUN cargo init --bin
 COPY Cargo.toml Cargo.lock ./
-COPY benches/ benches/
 RUN cargo build --release
 COPY . /src/
 RUN touch src/main.rs && cargo build --release
