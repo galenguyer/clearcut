@@ -1824,6 +1824,11 @@ version = "1.0.0"
 source = "git+https://github.com/galenguyer/snowflake#b30a2305910fa249f025f5d73b15ad034eb555f1"
 
 [[package]]
+name = "snowflake"
+version = "1.0.0"
+source = "git+https://github.com/galenguyer/snowflake#b30a2305910fa249f025f5d73b15ad034eb555f1"
+
+[[package]]
 name = "socket2"
 version = "0.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -124,6 +124,7 @@ pub async fn main() {
             "/api/v1/calls/transcribe",
             axum::routing::post(api::calls::transcribe),
         )
+        .route("/api/v1/authorize", axum::routing::post(api::auth::authorize))
         .layer(TraceLayer::new_for_http())
         .layer(Extension(pg_pool))
         .layer(Extension(s3_client))
