@@ -30,7 +30,7 @@ pub async fn upload(
         ..Default::default()
     };
 
-    tracing::debug!(ip = client_ip.unwrap().to_string(), "upload");
+    tracing::debug!(ip = client_ip.unwrap().to_string(), id = call.id, "upload");
     let mut historical = false;
 
     while let Some(field) = multipart.next_field().await.unwrap() {
@@ -67,6 +67,7 @@ pub async fn upload(
                 if value != "0" && value != "1" {
                     tracing::error!(
                         ip = client_ip.unwrap().to_string(),
+                        id = call.id,
                         "invalid emergency value {value}"
                     );
                 }
@@ -119,6 +120,7 @@ pub async fn upload(
                     Err(e) => {
                         tracing::error!(
                             ip = client_ip.unwrap().to_string(),
+                            id = call.id,
                             "invalid freq_list: {}",
                             e
                         );
@@ -139,6 +141,7 @@ pub async fn upload(
                 };
                 tracing::debug!(
                     ip = client_ip.unwrap().to_string(),
+                    id = call.id,
                     "unknown upload field {field_name} with value {value}",
                 )
             }
@@ -146,23 +149,23 @@ pub async fn upload(
     }
 
     if call.system_id.is_empty() {
-        tracing::error!(ip = client_ip.unwrap().to_string(), "missing api token");
+        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing api token");
         return "ERR";
     }
     if call.talkgroup == 0 {
-        tracing::error!(ip = client_ip.unwrap().to_string(), "missing talkgroup");
+        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing talkgroup");
         return "ERR";
     }
     if call.audio_data.is_empty() {
-        tracing::error!(ip = client_ip.unwrap().to_string(), "missing audio data");
+        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing audio data");
         return "ERR";
     }
     if call.start_time == 0 {
-        tracing::error!(ip = client_ip.unwrap().to_string(), "missing start time");
+        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing start time");
         return "ERR";
     }
     if call.end_time == 0 {
-        tracing::error!(ip = client_ip.unwrap().to_string(), "missing stop time");
+        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing stop time");
         return "ERR";
     }
 
@@ -173,23 +176,31 @@ pub async fn upload(
 
     let new = match call.save(&pool).await {
         Ok(new) => new,
-        Err(e) => {
-            tracing::error!(error = format!("{e}"), "error saving call");
+        Err(_e) => {
+            tracing::error!(id = call.id, "error saving call");
             return "ERR";
         }
     };
     if new {
+        let mut upload_failed = true;
         for retry in 1..=5 {
             match call.upload(&s3_client).await {
                 Ok(_) => {
                     tracing::debug!(id = call.id, "uploaded call");
+                    upload_failed = false;
                     break;
                 }
-                Err(e) => {
-                    tracing::error!(id = call.id, "error uploading call: {e} (try {retry})");
+                Err(_e) => {
+                    tracing::warn!(id = call.id, "error uploading call (try {retry})");
                 }
             }
         }
+        if upload_failed {
+            tracing::error!(id = call.id, "failed to upload call");
+            return "ERR";
+        }
+    } else {
+        return "ALREADY RECEIVED";
     }
 
     let talkgroup = Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
@@ -202,9 +213,9 @@ pub async fn upload(
         "saved call"
     );
 
-    if historical || !new {
+    if historical {
         tracing::debug!(id = call.id, "skipping processing for historical call");
-        return "OK";
+        return "DONE WITH HISTORICAL CALL";
     }
 
     match event_tx.send(Event::Upload(UploadEvent {
@@ -214,6 +225,7 @@ pub async fn upload(
         start_time: call.start_time,
         end_time: call.end_time,
         audio_file: call.audio_file.clone(),
+        replaces_call_ids: Vec::new(),
     })) {
         Ok(rcount) => {
             tracing::debug!(id = call.id, recievers = rcount - 1, "sent upload event");
@@ -234,13 +246,16 @@ pub async fn upload(
 
     if let Ok(talkgroup) = talkgroup {
         if !talkgroup.transcribe {
-            return "OK";
-        }
-        if transcription_client.is_none() {
-            return "OK";
+            return "PROCESSED CALL";
         }
 
-        let transcription_client = transcription_client.unwrap();
+        let transcription_client = match transcription_client {
+            Some(c) => c,
+            None => {
+                tracing::warn!(id = call.id, "transcription client not configured");
+                return "OK BUT TRANSCRIPTION NOT CONFIGURED";
+            }
+        };
         tracing::debug!(id = call.id, "starting transcription");
 
         match transcription_client
@@ -255,7 +270,7 @@ pub async fn upload(
                         error = format!("{}", e),
                         "error saving transcript"
                     );
-                    return "ERR";
+                    return "ERR SAVING TRANSCRIPT";
                 }
                 tracing::info!(
                     id = call.id,

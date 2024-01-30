@@ -24,6 +24,7 @@ pub struct UploadEvent {
     pub start_time: i64,
     pub end_time: i64,
     pub audio_file: String,
+    pub replaces_call_ids: Vec<String>,
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

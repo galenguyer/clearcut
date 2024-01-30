@@ -121,33 +121,6 @@ impl Call {
                 .await?;
         }
 
-        let stmt = trans
-            .prepare(
-                r"
-            INSERT INTO frequencies (call_id, frequency, time, pos, len, error_count, spike_count)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
-            ON CONFLICT (call_id, frequency, time) DO UPDATE
-                SET pos = $4, len = $5, error_count = $6, spike_count = $7;
-            ",
-            )
-            .await?;
-        for frequency in &self.frequency_list {
-            trans
-                .execute(
-                    &stmt,
-                    &[
-                        &call_id,
-                        &frequency.frequency,
-                        &frequency.time,
-                        &frequency.position,
-                        &frequency.length,
-                        &frequency.error_count,
-                        &frequency.spike_count,
-                    ],
-                )
-                .await?;
-        }
-
         trans.commit().await?;
         Ok(self.id == call_id)
     }
@@ -237,6 +210,7 @@ impl Call {
                 AND talkgroup_id = ANY($2)
                 AND start_time <= (SELECT time FROM max)
                 AND start_time >= (SELECT time FROM min)
+                AND calls.deleted = 'f'
             ORDER BY calls.start_time DESC
         ").await.unwrap();
         let rows = postgres
@@ -267,7 +241,9 @@ impl Call {
             })
             .collect();
 
-        // TODO: sources and frequencies need to be updated to use the above query style
+        let call_ids = calls.iter().map(|call| call.id.clone()).collect::<Vec<String>>();
+
+        // TODO: sources need to be updated to use the above query style
         let stmt = postgres
             .prepare(
                 r"
@@ -275,15 +251,13 @@ impl Call {
                     FROM calls
                 LEFT OUTER JOIN sources
                     ON calls.id = sources.call_id
-                WHERE system_id = $1
-                    AND talkgroup_id = ANY($2)
-                    AND start_time > ((SELECT MAX(start_time) FROM calls) - 86400)
+                WHERE calls.id = ANY($1)
                 ORDER BY calls.start_time DESC",
             )
             .await
             .unwrap();
         let rows = postgres
-            .query(&stmt, &[&system_id, &talkgroups])
+            .query(&stmt, &[&call_ids])
             .await
             .unwrap();
 
@@ -305,44 +279,6 @@ impl Call {
             }
         }
 
-        let stmt = postgres
-            .prepare(
-                r"
-                SELECT calls.id, frequencies.frequency, frequencies.time, frequencies.pos, frequencies.len,
-                        frequencies.error_count, frequencies.spike_count
-                    FROM calls
-                LEFT OUTER JOIN frequencies
-                    ON calls.id = frequencies.call_id
-                WHERE system_id = $1
-                    AND talkgroup_id = ANY($2)
-                    AND start_time > ((SELECT MAX(start_time) FROM calls) - 86400)
-                ORDER BY calls.start_time DESC",
-            )
-            .await
-            .unwrap();
-        let rows = postgres
-            .query(&stmt, &[&system_id, &talkgroups])
-            .await
-            .unwrap();
-
-        for row in rows {
-            let call_id: String = row.get(0);
-            let freq: Option<i64> = row.get(1);
-            if freq.is_none() {
-                continue;
-            }
-            if let Some(call) = calls.iter_mut().find(|call| call.id == call_id) {
-                call.frequency_list.push(Frequency {
-                    frequency: row.get(1),
-                    time: row.get(2),
-                    position: row.get(3),
-                    length: row.get(4),
-                    error_count: row.get(5),
-                    spike_count: row.get(6),
-                });
-            }
-        }
-
         calls
     }
 
@@ -357,7 +293,9 @@ impl Call {
                     FROM calls
                 LEFT OUTER JOIN transcripts
                     ON calls.id = transcripts.call_id
-                WHERE calls.id = $1"
+                WHERE calls.id = $1
+                    AND calls.deleted = 'f'
+                "
             )
             .await
             .unwrap();
@@ -385,5 +323,15 @@ impl Call {
             }),
             Err(_) => None,
         }
+    }
+
+    pub async fn delete(self: Call, pool: &Arc<Pool>) -> Result<(), PoolError> {
+        let mut postgres = pool.get().await.unwrap();
+        let trans = postgres.transaction().await.unwrap();
+
+        let stmt = trans.prepare(r"UPDATE calls SET deleted = 't' WHERE id = $1").await.unwrap();
+        trans.execute(&stmt, &[&self.id]).await?;
+
+        Ok(())
     }
 }
