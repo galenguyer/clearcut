@@ -65,8 +65,6 @@ async fn main() {
         SET deleted = 't'
         FROM talkgroups
         WHERE talkgroups.retention_days IS NOT NULL
-            AND calls.system_id = 'us-ny-monroe'
-            AND calls.talkgroup_id > 3000 AND calls.talkgroup_id < 3070
             AND talkgroups.system_id = calls.system_id
             AND talkgroups.id = calls.talkgroup_id
             AND calls.start_time < (EXTRACT(epoch from NOW()) - (talkgroups.retention_days * 86400))
