@@ -95,8 +95,9 @@ async fn main() {
         })
         .collect::<Vec<_>>();
 
-    for chunk in rows.chunks(20) {
-        println!("{:#?}", chunk);
+    tracing::info!("found {} calls to prune", rows.len());
+
+    for chunk in rows.chunks(1000) {
 
         let request = DeleteObjectsRequest {
             bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
@@ -111,10 +112,12 @@ async fn main() {
             ..Default::default()
         };
 
-        let del_res = dbg!(s3_client.delete_objects(request).await);
+        let del_res = s3_client.delete_objects(request).await;
         if let Err(e) = del_res {
             tracing::error!("error deleting stuff {:?}", e);
             return;
+        } else {
+            tracing::info!("deleted batch of {} calls", chunk.len());
         }
     }
 }
