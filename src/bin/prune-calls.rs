@@ -100,21 +100,23 @@ async fn main() {
     for chunk in rows.chunks(20) {
         println!("{:#?}", chunk);
 
-        // let request = DeleteObjectsRequest {
-        //     bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
-        //     delete: Delete {
-        //         objects: chunk.iter().map(|call| ObjectIdentifier {
-        //             key: call.audio_file.clone(),
-        //             ..Default::default()
-        //         }).collect(),
-        //         // quiet: Some(true),
-        //         ..Default::default()
-        //     },
-        //     ..Default::default()
-        // };
+        let request = DeleteObjectsRequest {
+            bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
+            delete: Delete {
+                objects: chunk.iter().map(|call| ObjectIdentifier {
+                    key: call.audio_file.clone(),
+                    ..Default::default()
+                }).collect(),
+                // quiet: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
 
-        // let del_res = s3_client.delete_objects(request).await;
-        // dbg!(del_res);
-        // return;
+        let del_res = dbg!(s3_client.delete_objects(request).await);
+        if let Err(e) = del_res {
+            tracing::error!("error deleting stuff {:?}", e);
+            return;
+        }
     }
 }
