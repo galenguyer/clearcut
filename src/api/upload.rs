@@ -197,7 +197,7 @@ pub async fn upload(
         );
         return Ok("ERR");
     }
-    if call.end_time <= call.start_time {
+    if call.end_time < call.start_time {
         tracing::error!(
             ip = client_ip.unwrap().to_string(),
             id = call.id,
