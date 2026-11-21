@@ -1,3 +1,5 @@
+pub mod api_key;
+pub use api_key::ApiKey;
 pub mod system;
 pub use system::System;
 pub mod talkgroup;

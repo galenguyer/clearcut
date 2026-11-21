@@ -20,7 +20,7 @@ pub async fn authorize(
         match field_name.as_str() {
             "api_key" => {
                 let key = String::from_utf8(field_data.to_vec()).unwrap();
-                match clearcut::System::from_api_key(&key, &pool).await {
+                match clearcut::System::from_api_key(&key, client_ip, &pool).await {
                     Ok(system) => {
                         return (axum::http::StatusCode::OK, system.name);
                     }, 

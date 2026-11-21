@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::{response::IntoResponse, Json};
 use chrono::DateTime;
+use clearcut::extractors::ClientIp;
 use clearcut::radio::RadioEvent;
 use deadpool_postgres::Pool;
 use serde_json::json;
@@ -14,6 +15,7 @@ use serde_json::json;
 pub async fn post_event(
     Query(params): Query<HashMap<String, String>>,
     Extension(pool): Extension<Arc<Pool>>,
+    ClientIp(client_ip): ClientIp,
 ) -> Response {
     let api_key: String = match params.get("api_key") {
         Some(key) => key.to_owned(),
@@ -51,7 +53,7 @@ pub async fn post_event(
         }
     };
     let talkgroup: Option<i32> = params.get("talkgroup").and_then(|tg| tg.parse().ok());
-    let system = match clearcut::System::from_api_key(&api_key, &pool).await {
+    let system = match clearcut::System::from_api_key(&api_key, client_ip, &pool).await {
         Ok(sys) => sys,
         Err(_e) => {
             return (

@@ -1,6 +1,6 @@
 use deadpool_postgres::{Pool, PoolError};
-use rand::prelude::*;
 use serde::Serialize;
+use std::net::IpAddr;
 use std::sync::Arc;
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -9,7 +9,6 @@ pub struct System {
     pub id: String,
     pub name: String,
     pub description: String,
-    pub api_key: String,
     pub default_prompt: Option<String>,
     #[serde(skip_serializing)]
     pub hidden: bool,
@@ -28,30 +27,39 @@ impl System {
             id: id.to_string(),
             name: name.to_string(),
             description: description.to_string(),
-            api_key: {
-                let mut rng = rand::thread_rng();
-                let mut key = [0u8; 24];
-                rng.fill_bytes(&mut key);
-                bs58::encode(key).into_string()
-            },
             default_prompt: None,
             hidden: false,
         }
     }
 
-    pub async fn from_api_key(api_key: &str, pool: &Arc<Pool>) -> Result<Self, PoolError> {
+    pub async fn from_api_key(
+        api_key: &str,
+        client_ip: Option<IpAddr>,
+        pool: &Arc<Pool>,
+    ) -> Result<Self, PoolError> {
         let postgres = pool.get().await.unwrap();
         let stmt = postgres
-            .prepare("SELECT id, name, description, api_key, default_prompt, hidden FROM systems WHERE api_key = $1")
+            .prepare(
+                r"WITH used AS (
+                    UPDATE api_keys
+                    SET last_used_at = now() AT TIME ZONE 'UTC', last_used_ip = $2
+                    WHERE api_key = $1
+                    RETURNING system_id
+                )
+                SELECT s.id, s.name, s.description, s.default_prompt, s.hidden
+                FROM systems s JOIN used ON s.id = used.system_id",
+            )
             .await?;
-        let row = postgres.query_one(&stmt, &[&api_key]).await?;
+        let last_used_ip = client_ip.map(|ip| ip.to_string());
+        let row = postgres
+            .query_one(&stmt, &[&api_key, &last_used_ip])
+            .await?;
         Ok(System {
             id: row.get(0),
             name: row.get(1),
             description: row.get(2),
-            api_key: row.get(3),
-            default_prompt: row.get(4),
-            hidden: row.get(5),
+            default_prompt: row.get(3),
+            hidden: row.get(4),
         })
     }
 
@@ -59,10 +67,10 @@ impl System {
         let postgres = pool.get().await.unwrap();
         let stmt = postgres
             .prepare(
-                r"INSERT INTO systems (id, name, description, api_key, default_prompt)
-                VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO
+                r"INSERT INTO systems (id, name, description, default_prompt)
+                VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO
                 UPDATE
-                SET name = $2, description = $3, api_key = $4, default_prompt = $5",
+                SET name = $2, description = $3, default_prompt = $4",
             )
             .await?;
         postgres
@@ -72,7 +80,6 @@ impl System {
                     &self.id,
                     &self.name,
                     &self.description,
-                    &self.api_key,
                     &self.default_prompt,
                 ],
             )

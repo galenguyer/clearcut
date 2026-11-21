@@ -41,7 +41,7 @@ pub async fn upload(
             "call" => call.audio_data = field_data,
             "api_key" => {
                 let key = String::from_utf8(field_data.to_vec()).unwrap();
-                let system = clearcut::System::from_api_key(&key, &pool).await.unwrap();
+                let system = clearcut::System::from_api_key(&key, client_ip, &pool).await.unwrap();
                 call.system_id = system.id;
             }
             "talkgroup_num" => {

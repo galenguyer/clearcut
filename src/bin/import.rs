@@ -1,5 +1,5 @@
 use clap::{command, Parser};
-use clearcut::{System, Talkgroup};
+use clearcut::{ApiKey, System, Talkgroup};
 use deadpool_postgres::{Manager, ManagerConfig, Pool};
 use std::env;
 use std::str::FromStr;
@@ -72,7 +72,12 @@ async fn main() {
             tracing::error!("Failed to save system: {}", e);
             std::process::exit(1);
         }
-        tracing::info!("Created system: {}", cli.id);
+        let api_key = ApiKey::new(&system.id, Some(&system.name));
+        if let Err(e) = api_key.save(&pg_pool).await {
+            tracing::error!("Failed to save API key: {}", e);
+            std::process::exit(1);
+        }
+        tracing::info!(system = cli.id, api_key = api_key.api_key, "Created system");
     }
 
     if cli.talkgroup_file.is_some() {
