@@ -1,4 +1,4 @@
-FROM docker.io/rust:1.77-bookworm AS builder
+FROM docker.io/rust:1.100-trixie AS builder
 WORKDIR /src/
 RUN cargo init --bin
 COPY Cargo.toml Cargo.lock ./
@@ -6,7 +6,7 @@ RUN cargo build --release
 COPY . /src/
 RUN touch src/main.rs && cargo build --release
 
-FROM docker.io/debian:bookworm-slim
+FROM docker.io/debian:trixie-slim
 RUN DEBIAN_FRONTEND=noninteractive apt-get update -y \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         tini \
@@ -18,5 +18,5 @@ WORKDIR /app/
 
 COPY --from=builder /src/target/release/clearcut /app/
 COPY --from=builder /src/target/release/prune-calls /app/prune-calls
-# COPY --from=builder /src/target/release/import /app/clearcut-import
+COPY --from=builder /src/target/release/import /app/clearcut-import
 ENTRYPOINT ["/usr/bin/tini", "-v", "--", "/app/clearcut"]

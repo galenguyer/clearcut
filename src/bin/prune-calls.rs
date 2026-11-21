@@ -58,7 +58,7 @@ async fn main() {
 
     let postgres = pg_pool.get().await.unwrap();
 
-    let stmt = postgres
+    let update_stmt = postgres
         .prepare(
             r"
         UPDATE calls
@@ -67,45 +67,72 @@ async fn main() {
         WHERE talkgroups.retention_days IS NOT NULL
             AND talkgroups.system_id = calls.system_id
             AND talkgroups.id = calls.talkgroup_id
-            AND calls.start_time < (EXTRACT(epoch from NOW()) - (talkgroups.retention_days * 86400))
-        RETURNING calls.id, calls.audio_file, calls.system_id, calls.talkgroup_id;
+            AND calls.start_time < (EXTRACT(epoch from NOW()) - (talkgroups.retention_days * 86400));
     ",
         )
         .await
         .unwrap();
 
-    let rows = postgres
-        .query(&stmt, &[])
+    //postgres.execute(&update_stmt, &[]).await.unwrap();
+
+    const CHUNK_SIZE: i32 = 1000;
+    let get_batch_stmt = postgres
+        .prepare(
+            r"
+        SELECT calls.id, calls.audio_file, calls.system_id, calls.talkgroup_id
+        FROM calls
+            WHERE calls.deleted = 't'
+        LIMIT $1::INTEGER
+    ",
+        )
         .await
-        .unwrap()
-        .iter()
-        .map(|row| Call {
-            id: row.get::<usize, String>(0).parse().unwrap(),
-            audio_file: row.get(1),
-            system_id: row.get(2),
-            talkgroup: row.get(3),
-            start_time: 0,
-            end_time: 0,
-            frequency: None,
-            emergency: false,
-            transcript: None,
-            audio_data: Bytes::new(),
-            source_list: Vec::new(),
-            frequency_list: Vec::new(),
-        })
-        .collect::<Vec<_>>();
+        .unwrap();
+    let del_sources = postgres
+        .prepare(r"DELETE FROM sources WHERE call_id = ANY($1)")
+        .await
+        .unwrap();
+    let del_transcripts = postgres
+        .prepare("DELETE FROM transcripts WHERE call_id = ANY($1)")
+        .await
+        .unwrap();
+    let delete_stmt = postgres
+        .prepare(r"DELETE FROM calls WHERE id = ANY($1)")
+        .await
+        .unwrap();
 
-    tracing::info!("found {} calls to prune", rows.len());
+    loop {
+        let rows = postgres
+            .query(&get_batch_stmt, &[&CHUNK_SIZE])
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| Call {
+                id: row.get::<usize, String>(0).parse().unwrap(),
+                audio_file: row.get(1),
+                system_id: row.get(2),
+                talkgroup: row.get(3),
+                start_time: 0,
+                end_time: 0,
+                frequency: None,
+                emergency: false,
+                transcript: None,
+                audio_data: Bytes::new(),
+                source_list: Vec::new(),
+                frequency_list: Vec::new(),
+            })
+            .collect::<Vec<_>>();
 
-    for chunk in rows.chunks(1000) {
-
+        tracing::info!("found {} calls to prune", rows.len());
         let request = DeleteObjectsRequest {
             bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
             delete: Delete {
-                objects: chunk.iter().map(|call| ObjectIdentifier {
-                    key: call.audio_file.clone(),
-                    ..Default::default()
-                }).collect(),
+                objects: rows
+                    .iter()
+                    .map(|call| ObjectIdentifier {
+                        key: call.audio_file.clone(),
+                        ..Default::default()
+                    })
+                    .collect(),
                 // quiet: Some(true),
                 ..Default::default()
             },
@@ -114,10 +141,31 @@ async fn main() {
 
         let del_res = s3_client.delete_objects(request).await;
         if let Err(e) = del_res {
-            tracing::error!("error deleting stuff {:?}", e);
+            tracing::error!("error deleting calls from s3 {:?}", e);
             return;
         } else {
-            tracing::info!("deleted batch of {} calls", chunk.len());
+            tracing::info!("deleted batch of {} calls from s3", rows.len());
         }
+
+        let del_ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+        postgres
+            .execute(&del_sources, &[&del_ids])
+            .await
+            .expect("error deleting sources ref by id");
+        postgres
+            .execute(&del_transcripts, &[&del_ids])
+            .await
+            .expect("error deleting transcripts ref by id");
+        postgres
+            .execute(&delete_stmt, &[&del_ids])
+            .await
+            .expect("error deleting rows from postgres");
+        tracing::info!("deleted {} calls from postgres", rows.len());
+
+        if rows.len().lt(&(CHUNK_SIZE as usize)) {
+            break;
+        }
+        
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
     }
 }

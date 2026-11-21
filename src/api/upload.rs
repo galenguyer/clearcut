@@ -183,7 +183,7 @@ pub async fn upload(
     };
     if new {
         let mut upload_failed = true;
-        for retry in 1..=5 {
+        for retry in 1..=15 {
             match call.upload(&s3_client).await {
                 Ok(_) => {
                     tracing::debug!(id = call.id, "uploaded call");
