@@ -117,8 +117,9 @@ mod dedup {
         let config = SkewConfig::default();
 
         assert_eq!(config.evaluate(1_005, 1_000, false), SkewOutcome::Warn);
+        assert_eq!(config.evaluate(1_006, 1_000, false), SkewOutcome::Warn);
         assert_eq!(
-            config.evaluate(1_006, 1_000, false),
+            config.evaluate(1_016, 1_000, false),
             SkewOutcome::WouldReject
         );
         assert_eq!(config.evaluate(997, 1_000, false), SkewOutcome::WouldReject);
@@ -136,7 +137,7 @@ mod dedup {
             ..Default::default()
         };
 
-        assert_eq!(config.evaluate(1_006, 1_000, false), SkewOutcome::Reject);
+        assert_eq!(config.evaluate(1_016, 1_000, false), SkewOutcome::Reject);
         assert_eq!(config.evaluate(997, 1_000, false), SkewOutcome::Reject);
         assert_eq!(config.evaluate(1_000, 1_000, false), SkewOutcome::Ok);
     }

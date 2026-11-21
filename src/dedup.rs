@@ -392,7 +392,7 @@ impl Default for SkewConfig {
     fn default() -> Self {
         Self {
             warn_secs: 5,
-            reject_secs: 5,
+            reject_secs: 15,
             future_tolerance_secs: 2,
             mode: SkewMode::Logging,
         }
