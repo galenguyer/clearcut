@@ -41,7 +41,9 @@ pub async fn upload(
             "call" => call.audio_data = field_data,
             "api_key" => {
                 let key = String::from_utf8(field_data.to_vec()).unwrap();
-                let system = clearcut::System::from_api_key(&key, client_ip, &pool).await.unwrap();
+                let system = clearcut::System::from_api_key(&key, client_ip, &pool)
+                    .await
+                    .unwrap();
                 call.system_id = system.id;
             }
             "talkgroup_num" => {
@@ -149,23 +151,43 @@ pub async fn upload(
     }
 
     if call.system_id.is_empty() {
-        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing api token");
+        tracing::error!(
+            ip = client_ip.unwrap().to_string(),
+            id = call.id,
+            "missing api token"
+        );
         return "ERR";
     }
     if call.talkgroup == 0 {
-        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing talkgroup");
+        tracing::error!(
+            ip = client_ip.unwrap().to_string(),
+            id = call.id,
+            "missing talkgroup"
+        );
         return "ERR";
     }
     if call.audio_data.is_empty() {
-        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing audio data");
+        tracing::error!(
+            ip = client_ip.unwrap().to_string(),
+            id = call.id,
+            "missing audio data"
+        );
         return "ERR";
     }
     if call.start_time == 0 {
-        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing start time");
+        tracing::error!(
+            ip = client_ip.unwrap().to_string(),
+            id = call.id,
+            "missing start time"
+        );
         return "ERR";
     }
     if call.end_time == 0 {
-        tracing::error!(ip = client_ip.unwrap().to_string(), id = call.id, "missing stop time");
+        tracing::error!(
+            ip = client_ip.unwrap().to_string(),
+            id = call.id,
+            "missing stop time"
+        );
         return "ERR";
     }
 
@@ -191,7 +213,7 @@ pub async fn upload(
                     break;
                 }
                 Err(_e) => {
-                    tracing::warn!(id = call.id, "error uploading call (try {retry})");
+                    tracing::debug!(id = call.id, "error uploading call (try {retry})");
                 }
             }
         }
@@ -326,7 +348,11 @@ async fn run_transcription(
         parts: transcript.parts,
     })) {
         Ok(rcount) => {
-            tracing::debug!(id = call_id, recievers = rcount - 1, "sent transcript event");
+            tracing::debug!(
+                id = call_id,
+                recievers = rcount - 1,
+                "sent transcript event"
+            );
         }
         Err(e) => {
             tracing::error!(
