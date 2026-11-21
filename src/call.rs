@@ -40,12 +40,18 @@ pub struct Call {
 pub struct Source {
     #[serde(rename(deserialize = "src"))]
     pub source: i32,
+    #[serde(default)]
     pub time: i64,
     #[serde(rename(deserialize = "pos"))]
     pub position: f64,
+    #[serde(default)]
     pub emergency: i32,
+    #[serde(default)]
     pub signal_system: String,
+    #[serde(default)]
     pub tag: String,
+    #[serde(default, rename(deserialize = "otaAlias"), alias = "tag_ota")]
+    pub ota_alias: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -97,10 +103,10 @@ impl Call {
         let stmt = trans
             .prepare(
                 r"
-            INSERT INTO sources (call_id, src, time, pos, emergency, signal_system, tag)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO sources (call_id, src, time, pos, emergency, signal_system, tag, ota_alias)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             ON CONFLICT (call_id, src, time) DO UPDATE
-                SET pos = $4, emergency = $5, signal_system = $6, tag = $7;
+                SET pos = $4, emergency = $5, signal_system = $6, tag = $7, ota_alias = $8;
             ",
             )
             .await?;
@@ -116,6 +122,7 @@ impl Call {
                         &source.emergency,
                         &source.signal_system,
                         &source.tag,
+                        &source.ota_alias,
                     ],
                 )
                 .await?;
@@ -247,7 +254,7 @@ impl Call {
         let stmt = postgres
             .prepare(
                 r"
-                SELECT calls.id, sources.src, sources.time, sources.pos, sources.emergency, sources.signal_system, sources.tag
+                SELECT calls.id, sources.src, sources.time, sources.pos, sources.emergency, sources.signal_system, sources.tag, sources.ota_alias
                     FROM calls
                 LEFT OUTER JOIN sources
                     ON calls.id = sources.call_id
@@ -275,6 +282,7 @@ impl Call {
                     emergency: row.get(4),
                     signal_system: row.get(5),
                     tag: row.get(6),
+                    ota_alias: row.get(7),
                 });
             }
         }
