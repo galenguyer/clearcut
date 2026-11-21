@@ -256,61 +256,84 @@ pub async fn upload(
                 return "OK BUT TRANSCRIPTION NOT CONFIGURED";
             }
         };
-        tracing::debug!(id = call.id, "starting transcription");
 
-        match transcription_client
-            .transcribe(&call, talkgroup.prompt)
-            .await
-        {
-            Ok(transcript) => {
-                tracing::debug!(id = call.id, "transcribed call");
-                if let Err(e) = transcript.save(&pool).await {
-                    tracing::error!(
-                        id = call.id,
-                        error = format!("{}", e),
-                        "error saving transcript"
-                    );
-                    return "ERR SAVING TRANSCRIPT";
-                }
-                tracing::info!(
-                    id = call.id,
-                    system = call.system_id,
-                    talkgroup = call.talkgroup,
-                    "transcribed call"
-                );
-                match event_tx.send(Event::Transcript(TranscriptEvent {
-                    call_id: call.id.to_string(),
-                    audio_file: call.audio_file.clone(),
-                    system_id: call.system_id.clone(),
-                    talkgroup: call.talkgroup,
-                    talkgroup_name: talkgroup.name,
-                    text: transcript.text,
-                    parts: transcript.parts,
-                })) {
-                    Ok(rcount) => {
-                        tracing::debug!(
-                            id = call.id,
-                            recievers = rcount - 1,
-                            "sent transcript event"
-                        );
-                    }
-                    Err(e) => {
-                        tracing::error!(
-                            id = call.id,
-                            error = format!("{}", e),
-                            "error sending transcript event"
-                        );
-                    }
-                }
-            }
-            Err(e) => {
-                tracing::error!(
-                    id = call.id,
-                    error = format!("{e}"),
-                    "error transcribing call"
-                );
-            }
+        tracing::debug!(id = call.id, "queueing transcription");
+        tokio::spawn(run_transcription(
+            transcription_client,
+            call,
+            talkgroup,
+            pool,
+            event_tx,
+        ));
+        return "PROCESSED CALL";
+    }
+
+    "OK"
+}
+
+/// Transcribes a saved call and publishes the result.
+///
+/// Runs detached from the upload request so a slow or unreachable
+/// transcription server cannot delay (or fail) the upload response.
+async fn run_transcription(
+    transcription_client: Arc<TranscriptionClient>,
+    call: clearcut::Call,
+    talkgroup: Talkgroup,
+    pool: Arc<Pool>,
+    event_tx: Arc<broadcast::Sender<Event>>,
+) {
+    let call_id = call.id.clone();
+
+    let transcript = match transcription_client
+        .transcribe(&call, talkgroup.prompt)
+        .await
+    {
+        Ok(transcript) => transcript,
+        Err(e) => {
+            tracing::error!(
+                id = call_id,
+                error = format!("{e}"),
+                "error transcribing call"
+            );
+            return;
+        }
+    };
+    tracing::debug!(id = call_id, "transcribed call");
+
+    if let Err(e) = transcript.save(&pool).await {
+        tracing::error!(
+            id = call_id,
+            error = format!("{}", e),
+            "error saving transcript"
+        );
+        return;
+    }
+
+    tracing::info!(
+        id = call_id,
+        system = call.system_id,
+        talkgroup = call.talkgroup,
+        "transcribed call"
+    );
+
+    match event_tx.send(Event::Transcript(TranscriptEvent {
+        call_id: call.id,
+        audio_file: call.audio_file,
+        system_id: call.system_id,
+        talkgroup: call.talkgroup,
+        talkgroup_name: talkgroup.name,
+        text: transcript.text,
+        parts: transcript.parts,
+    })) {
+        Ok(rcount) => {
+            tracing::debug!(id = call_id, recievers = rcount - 1, "sent transcript event");
+        }
+        Err(e) => {
+            tracing::error!(
+                id = call_id,
+                error = format!("{}", e),
+                "error sending transcript event"
+            );
         }
     }
-    "OK"
 }

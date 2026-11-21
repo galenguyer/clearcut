@@ -4,6 +4,13 @@ use reqwest::multipart::{Form, Part};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// Give up quickly when the transcription server is unreachable.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound on a single transcription request, so a wedged server cannot
+/// pin background tasks (and the call audio they hold) indefinitely.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub struct TranscriptionClient {
     client: reqwest::Client,
@@ -66,8 +73,14 @@ pub struct TranscriptPart {
 
 impl TranscriptionClient {
     pub fn new(api_key: &str, api_url: &str) -> Self {
+        let client = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .expect("failed to build transcription HTTP client");
+
         Self {
-            client: reqwest::Client::new(),
+            client,
             api_key: String::from(api_key),
             api_url: String::from(api_url),
         }
