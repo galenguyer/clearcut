@@ -1,4 +1,5 @@
 use bytes::Bytes;
+use chrono::{DateTime, Utc};
 use deadpool_postgres::{Pool, PoolError};
 use rusoto_s3::GetObjectError;
 use rusoto_s3::GetObjectRequest;
@@ -14,6 +15,7 @@ use rusoto_s3::PutObjectRequest;
 use rusoto_s3::S3Client;
 use rusoto_s3::S3;
 
+use crate::dedup::{find_best_match, Candidate, DedupConfig, DedupMatch};
 use crate::transcribe::Transcript;
 use crate::transcribe::TranscriptPart;
 
@@ -35,7 +37,7 @@ pub struct Call {
     pub frequency_list: Vec<Frequency>,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize, Clone)]
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct Source {
     #[serde(rename(deserialize = "src"))]
@@ -69,22 +71,126 @@ pub struct Frequency {
 }
 
 impl Call {
-    pub async fn save(&self, pool: &Arc<Pool>) -> Result<bool, PoolError> {
-        let mut postgres = pool.get().await.unwrap();
+    /// Looks for an existing call that may be the same transmission.
+    ///
+    /// This is a read-only lookup. The caller holds the per-talkgroup lock and
+    /// decides whether to suppress or insert based on the dedup mode.
+    pub async fn find_dedup_match(
+        &self,
+        pool: &Arc<Pool>,
+        config: &DedupConfig,
+    ) -> Result<Option<DedupMatch>, PoolError> {
+        let postgres = pool.get().await?;
+
+        let stmt = postgres
+            .prepare(
+                r"SELECT id, start_time, end_time, frequency, emergency, audio_file
+                FROM calls
+                WHERE system_id = $1
+                    AND talkgroup_id = $2
+                    AND deleted = false
+                    AND start_time BETWEEN $3 - $4 AND $3 + $4
+                ORDER BY abs(start_time - $3)
+                LIMIT 20",
+            )
+            .await?;
+        let rows = postgres
+            .query(
+                &stmt,
+                &[
+                    &self.system_id,
+                    &self.talkgroup,
+                    &self.start_time,
+                    &config.window_secs,
+                ],
+            )
+            .await?;
+
+        if rows.is_empty() {
+            return Ok(None);
+        }
+
+        let call_ids: Vec<String> = rows.iter().map(|row| row.get(0)).collect();
+        let mut candidates: Vec<Candidate> = rows
+            .iter()
+            .map(|row| Candidate {
+                call: Call {
+                    id: row.get(0),
+                    system_id: self.system_id.clone(),
+                    talkgroup: self.talkgroup,
+                    start_time: row.get(1),
+                    end_time: row.get(2),
+                    frequency: row.get(3),
+                    emergency: row.get(4),
+                    audio_file: row.get(5),
+                    ..Default::default()
+                },
+                sources: Vec::new(),
+            })
+            .collect();
+
+        let stmt = postgres
+            .prepare(
+                r"SELECT call_id, src, time, pos, emergency, signal_system, tag, ota_alias
+                FROM sources
+                WHERE call_id = ANY($1)",
+            )
+            .await?;
+        let rows = postgres.query(&stmt, &[&call_ids]).await?;
+
+        for row in rows {
+            let call_id: &str = row.get(0);
+            if let Some(candidate) = candidates
+                .iter_mut()
+                .find(|candidate| candidate.call.id == call_id)
+            {
+                candidate.sources.push(Source {
+                    source: row.get(1),
+                    time: row.get(2),
+                    position: row.get(3),
+                    emergency: row.get(4),
+                    signal_system: row.get(5),
+                    tag: row.get(6),
+                    ota_alias: row.get(7),
+                });
+            }
+        }
+
+        let Some((index, details)) = find_best_match(self, &candidates, config) else {
+            return Ok(None);
+        };
+        let candidate = &candidates[index].call;
+
+        Ok(Some(DedupMatch {
+            canonical_id: candidate.id.clone(),
+            canonical_start_time: candidate.start_time,
+            details,
+        }))
+    }
+
+    /// Inserts the call and its sources unless the exact key already exists.
+    ///
+    /// Returns `false` when the exact `(system_id, talkgroup_id, start_time)`
+    /// row is already present. The existing row is never modified.
+    pub async fn insert_if_absent(
+        &self,
+        pool: &Arc<Pool>,
+        received_at: DateTime<Utc>,
+    ) -> Result<bool, PoolError> {
+        let mut postgres = pool.get().await?;
         let trans = postgres.transaction().await?;
 
         let stmt = trans
             .prepare(
                 r"
-            INSERT INTO calls (id, system_id, talkgroup_id, start_time, end_time, audio_file, frequency, emergency)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            ON CONFLICT (system_id, talkgroup_id, start_time) DO UPDATE
-                SET end_time = $5, audio_file = $6, frequency = $7, emergency = $8
+            INSERT INTO calls (id, system_id, talkgroup_id, start_time, end_time, audio_file, frequency, emergency, received_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT (system_id, talkgroup_id, start_time) DO NOTHING
             RETURNING id;",
             )
             .await?;
-        let row = trans
-            .query_one(
+        let rows = trans
+            .query(
                 &stmt,
                 &[
                     &self.id,
@@ -95,10 +201,17 @@ impl Call {
                     &self.audio_file,
                     &self.frequency,
                     &self.emergency,
+                    &received_at,
                 ],
             )
             .await?;
-        let call_id: String = row.get(0);
+
+        if rows.is_empty() {
+            trans.rollback().await?;
+            return Ok(false);
+        }
+
+        let call_id: String = rows[0].get(0);
 
         let stmt = trans
             .prepare(
@@ -129,7 +242,7 @@ impl Call {
         }
 
         trans.commit().await?;
-        Ok(self.id == call_id)
+        Ok(true)
     }
 
     pub async fn upload(

@@ -1,9 +1,12 @@
+use crate::api::dedup::DedupLocks;
 use crate::api::stream::*;
 use crate::SnowflakeGenerator;
 use axum::extract::Multipart;
-use axum::response::IntoResponse;
+use axum::http::StatusCode;
 use axum::Extension;
+use chrono::Utc;
 use clearcut::call::Frequency;
+use clearcut::dedup::{DedupConfig, DedupMode, MatchRule, SkewConfig, SkewOutcome};
 use clearcut::Talkgroup;
 use clearcut::{extractors::ClientIp, transcribe::TranscriptionClient};
 use deadpool_postgres::Pool;
@@ -19,9 +22,13 @@ pub async fn upload(
     Extension(snowflake_generator): Extension<Arc<Mutex<SnowflakeGenerator>>>,
     Extension(transcription_client): Extension<Option<Arc<TranscriptionClient>>>,
     Extension(event_tx): Extension<Arc<broadcast::Sender<Event>>>,
+    Extension(dedup_config): Extension<Arc<DedupConfig>>,
+    Extension(skew_config): Extension<Arc<SkewConfig>>,
+    Extension(dedup_locks): Extension<Arc<DedupLocks>>,
     ClientIp(client_ip): ClientIp,
     mut multipart: Multipart,
-) -> impl IntoResponse {
+) -> Result<&'static str, (StatusCode, &'static str)> {
+    let received_at = Utc::now();
     let mut call = clearcut::Call {
         id: {
             let mut snowflake_generator = snowflake_generator.lock().unwrap();
@@ -156,7 +163,7 @@ pub async fn upload(
             id = call.id,
             "missing api token"
         );
-        return "ERR";
+        return Ok("ERR");
     }
     if call.talkgroup == 0 {
         tracing::error!(
@@ -164,7 +171,7 @@ pub async fn upload(
             id = call.id,
             "missing talkgroup"
         );
-        return "ERR";
+        return Ok("ERR");
     }
     if call.audio_data.is_empty() {
         tracing::error!(
@@ -172,7 +179,7 @@ pub async fn upload(
             id = call.id,
             "missing audio data"
         );
-        return "ERR";
+        return Ok("ERR");
     }
     if call.start_time == 0 {
         tracing::error!(
@@ -180,7 +187,7 @@ pub async fn upload(
             id = call.id,
             "missing start time"
         );
-        return "ERR";
+        return Ok("ERR");
     }
     if call.end_time == 0 {
         tracing::error!(
@@ -188,7 +195,15 @@ pub async fn upload(
             id = call.id,
             "missing stop time"
         );
-        return "ERR";
+        return Ok("ERR");
+    }
+    if call.end_time <= call.start_time {
+        tracing::error!(
+            ip = client_ip.unwrap().to_string(),
+            id = call.id,
+            "invalid call duration"
+        );
+        return Ok("ERR");
     }
 
     call.audio_file = format!(
@@ -196,33 +211,135 @@ pub async fn upload(
         call.system_id, call.talkgroup, call.start_time
     );
 
-    let new = match call.save(&pool).await {
-        Ok(new) => new,
-        Err(_e) => {
-            tracing::error!(id = call.id, "error saving call");
-            return "ERR";
+    // Serialize dedup lookup and insert for this talkgroup in-process.
+    let dedup_guard = dedup_locks.lock(&call.system_id, call.talkgroup).await;
+
+    let dedup_match = match call.find_dedup_match(&pool, &dedup_config).await {
+        Ok(dedup_match) => dedup_match,
+        Err(e) => {
+            tracing::error!(
+                id = call.id,
+                error = format!("{e}"),
+                "error finding dedup match"
+            );
+            drop(dedup_guard);
+            return Ok("ERR");
         }
     };
-    if new {
-        let mut upload_failed = true;
-        for retry in 1..=15 {
-            match call.upload(&s3_client).await {
-                Ok(_) => {
-                    tracing::debug!(id = call.id, "uploaded call");
-                    upload_failed = false;
-                    break;
-                }
-                Err(_e) => {
-                    tracing::debug!(id = call.id, "error uploading call (try {retry})");
-                }
+
+    if let Some(matched) = &dedup_match {
+        tracing::info!(
+            id = call.id,
+            system = call.system_id,
+            talkgroup = call.talkgroup,
+            canonical_id = matched.canonical_id,
+            canonical_start_time = matched.canonical_start_time,
+            dt_secs = matched.details.start_delta_secs,
+            common_rids = matched.details.common_rids,
+            containment = matched.details.containment,
+            timing_delta_ms = ?matched.details.timing_delta_ms,
+            overlap_ratio = matched.details.overlap_ratio,
+            rule = ?matched.details.rule,
+            mode = ?dedup_config.mode,
+            "dedup candidate"
+        );
+    }
+
+    let exact_match = dedup_match
+        .as_ref()
+        .map(|matched| matched.details.rule == MatchRule::Exact)
+        .unwrap_or(false);
+    let suppress =
+        exact_match || (dedup_match.is_some() && dedup_config.mode == DedupMode::Enforce);
+
+    if suppress {
+        tracing::info!(
+            id = call.id,
+            system = call.system_id,
+            talkgroup = call.talkgroup,
+            canonical_id = dedup_match
+                .as_ref()
+                .map(|matched| matched.canonical_id.as_str()),
+            "duplicate call suppressed"
+        );
+        drop(dedup_guard);
+        return Ok("ALREADY RECEIVED");
+    }
+
+    if dedup_match.is_some() && dedup_config.mode == DedupMode::Logging {
+        tracing::info!(
+            id = call.id,
+            system = call.system_id,
+            talkgroup = call.talkgroup,
+            canonical_id = dedup_match
+                .as_ref()
+                .map(|matched| matched.canonical_id.as_str()),
+            "would deduplicate call (logging only)"
+        );
+    }
+
+    let lag_secs = received_at.timestamp() - call.end_time;
+    let skew_outcome = skew_config.evaluate(received_at.timestamp(), call.end_time, historical);
+    tracing::info!(
+        id = call.id,
+        system = call.system_id,
+        talkgroup = call.talkgroup,
+        lag_secs,
+        historical,
+        mode = ?skew_config.mode,
+        outcome = ?skew_outcome,
+        "upload skew check"
+    );
+
+    if skew_outcome == SkewOutcome::Reject {
+        tracing::warn!(id = call.id, lag_secs, "rejecting upload for high skew");
+        drop(dedup_guard);
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "ERR SKEW"));
+    }
+    if skew_outcome == SkewOutcome::WouldReject {
+        tracing::warn!(
+            id = call.id,
+            lag_secs,
+            "upload skew would reject (logging only)"
+        );
+    }
+
+    let inserted = match call.insert_if_absent(&pool, received_at).await {
+        Ok(inserted) => inserted,
+        Err(e) => {
+            tracing::error!(id = call.id, error = format!("{e}"), "error saving call");
+            drop(dedup_guard);
+            return Ok("ERR");
+        }
+    };
+    drop(dedup_guard);
+
+    if !inserted {
+        tracing::info!(
+            id = call.id,
+            system = call.system_id,
+            talkgroup = call.talkgroup,
+            "exact duplicate detected on insert"
+        );
+        return Ok("ALREADY RECEIVED");
+    }
+
+    let mut upload_failed = true;
+    for retry in 1..=15 {
+        match call.upload(&s3_client).await {
+            Ok(_) => {
+                tracing::debug!(id = call.id, "uploaded call");
+                upload_failed = false;
+                break;
+            }
+            Err(_e) => {
+                tracing::debug!(id = call.id, "error uploading call (try {retry})");
             }
         }
-        if upload_failed {
-            tracing::error!(id = call.id, "failed to upload call");
-            return "ERR";
-        }
-    } else {
-        return "ALREADY RECEIVED";
+    }
+    if upload_failed {
+        tracing::error!(id = call.id, "failed to upload call");
+        return Ok("ERR");
     }
 
     let talkgroup = Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
@@ -237,7 +354,7 @@ pub async fn upload(
 
     if historical {
         tracing::debug!(id = call.id, "skipping processing for historical call");
-        return "DONE WITH HISTORICAL CALL";
+        return Ok("DONE WITH HISTORICAL CALL");
     }
 
     match event_tx.send(Event::Upload(UploadEvent {
@@ -268,14 +385,14 @@ pub async fn upload(
 
     if let Ok(talkgroup) = talkgroup {
         if !talkgroup.transcribe {
-            return "PROCESSED CALL";
+            return Ok("PROCESSED CALL");
         }
 
         let transcription_client = match transcription_client {
             Some(c) => c,
             None => {
                 tracing::warn!(id = call.id, "transcription client not configured");
-                return "OK BUT TRANSCRIPTION NOT CONFIGURED";
+                return Ok("OK BUT TRANSCRIPTION NOT CONFIGURED");
             }
         };
 
@@ -287,10 +404,10 @@ pub async fn upload(
             pool,
             event_tx,
         ));
-        return "PROCESSED CALL";
+        return Ok("PROCESSED CALL");
     }
 
-    "OK"
+    Ok("OK")
 }
 
 /// Transcribes a saved call and publishes the result.

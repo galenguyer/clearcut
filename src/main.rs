@@ -77,6 +77,12 @@ pub async fn main() {
     let (event_tx, mut event_rx) = broadcast::channel::<api::stream::Event>(16);
     let event_tx = Arc::new(event_tx);
 
+    let dedup_config = Arc::new(clearcut::dedup::DedupConfig::from_env());
+    let skew_config = Arc::new(clearcut::dedup::SkewConfig::from_env());
+    let dedup_locks = Arc::new(api::dedup::DedupLocks::default());
+    tracing::info!(config = ?dedup_config, "deduplication config");
+    tracing::info!(config = ?skew_config, "upload skew config");
+
     if env::var("NTFY_URL").is_ok() && env::var("NTFY_TOKEN").is_ok() {
         let ntfy_url = env::var("NTFY_URL").unwrap();
         let ntfy_token = env::var("NTFY_TOKEN").unwrap();
@@ -130,7 +136,10 @@ pub async fn main() {
         .layer(Extension(s3_client))
         .layer(Extension(snowflake_generator))
         .layer(Extension(transcription_client))
-        .layer(Extension(event_tx));
+        .layer(Extension(event_tx))
+        .layer(Extension(dedup_config))
+        .layer(Extension(skew_config))
+        .layer(Extension(dedup_locks));
 
     let bind_address: SocketAddr = env::var("BIND_ADDRESS")
         .unwrap_or_else(|_| String::from("0.0.0.0:8080"))
