@@ -89,8 +89,8 @@ impl Call {
                 WHERE system_id = $1
                     AND talkgroup_id = $2
                     AND deleted = false
-                    AND start_time BETWEEN $3 - $4 AND $3 + $4
-                ORDER BY abs(start_time - $3)
+                    AND start_time BETWEEN $3::BIGINT - $4::BIGINT AND $3::BIGINT + $4::BIGINT
+                ORDER BY abs(start_time - $3::BIGINT)
                 LIMIT 20",
             )
             .await?;
