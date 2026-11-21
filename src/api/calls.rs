@@ -96,7 +96,13 @@ pub async fn transcribe(
     let talkgroup = Talkgroup::get(&call.system_id, call.talkgroup, &pool).await;
     let prompt = talkgroup.ok().and_then(|tg| tg.prompt);
 
-    let transcription_client = transcription_client.unwrap();
+    let transcription_client = match transcription_client {
+        Some(client) => client,
+        None => {
+            tracing::warn!(id = call.id, "transcription client not configured");
+            return Json(json!({"message": "transcription not configured", "id": call_id}));
+        }
+    };
     tracing::debug!(id = call.id, "starting transcription");
 
     match transcription_client.transcribe(&call, prompt).await {
