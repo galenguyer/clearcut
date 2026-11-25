@@ -16,6 +16,10 @@ use tokio_postgres::{NoTls, Statement};
 const CHUNK_SIZE: i32 = 1000;
 /// Pause between batches to avoid saturating the database.
 const BATCH_DELAY: Duration = Duration::from_secs(5);
+/// Pause between S3 delete attempts when the provider errors.
+const S3_RETRY_DELAY: Duration = Duration::from_secs(2);
+/// Attempts for each S3 delete_objects call before giving up.
+const S3_ATTEMPTS: usize = 3;
 
 #[derive(clap::Args)]
 pub struct Args {}
@@ -169,33 +173,49 @@ pub async fn run(_args: Args) {
             ..Default::default()
         };
 
-        match s3_client.delete_objects(request).await {
-            Ok(out) => {
-                let deleted = out.deleted.as_ref().map_or(0, Vec::len);
-                tracing::debug!(
-                    batch,
-                    requested = rows.len(),
-                    deleted,
-                    "deleted audio files from S3"
-                );
-
-                if let Some(errors) = out.errors.filter(|errors| !errors.is_empty()) {
-                    let first = errors.first().expect("non-empty errors");
-                    tracing::error!(
-                        batch,
-                        failed = errors.len(),
-                        key = first.key.as_deref().unwrap_or(""),
-                        code = first.code.as_deref().unwrap_or(""),
-                        message = first.message.as_deref().unwrap_or(""),
-                        "S3 failed to delete some audio files; leaving database rows intact for the next run"
-                    );
-                    std::process::exit(1);
+        let out = {
+            let mut attempt = 1;
+            loop {
+                match s3_client.delete_objects(request.clone()).await {
+                    Ok(out) => break out,
+                    Err(e) if attempt < S3_ATTEMPTS => {
+                        tracing::warn!(
+                            batch,
+                            attempt,
+                            attempts = S3_ATTEMPTS,
+                            error = %e,
+                            "S3 delete failed; retrying"
+                        );
+                        attempt += 1;
+                        tokio::time::sleep(S3_RETRY_DELAY).await;
+                    }
+                    Err(e) => {
+                        tracing::error!(batch, error = %e, "failed to delete audio files from S3");
+                        std::process::exit(1);
+                    }
                 }
             }
-            Err(e) => {
-                tracing::error!(batch, error = %e, "failed to delete audio files from S3");
-                std::process::exit(1);
-            }
+        };
+
+        let deleted = out.deleted.as_ref().map_or(0, Vec::len);
+        tracing::debug!(
+            batch,
+            requested = rows.len(),
+            deleted,
+            "deleted audio files from S3"
+        );
+
+        if let Some(errors) = out.errors.filter(|errors| !errors.is_empty()) {
+            let first = errors.first().expect("non-empty errors");
+            tracing::error!(
+                batch,
+                failed = errors.len(),
+                key = first.key.as_deref().unwrap_or(""),
+                code = first.code.as_deref().unwrap_or(""),
+                message = first.message.as_deref().unwrap_or(""),
+                "S3 failed to delete some audio files; leaving database rows intact for the next run"
+            );
+            std::process::exit(1);
         }
 
         let del_ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
@@ -266,3 +286,4 @@ async fn prepare(postgres: &Client, name: &'static str, sql: &str) -> Statement 
         std::process::exit(1);
     })
 }
+
