@@ -8,6 +8,7 @@ pub mod call;
 pub use call::Call;
 pub mod transcribe;
 pub mod radio;
+pub mod s3;
 
 pub mod extractors;
 pub mod dedup;

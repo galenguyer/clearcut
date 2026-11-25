@@ -5,11 +5,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use aws_sdk_s3::types::{Delete, ObjectIdentifier};
 use bytes::Bytes;
 use clearcut::Call;
 use deadpool_postgres::{Client, Manager, ManagerConfig, Pool};
-use rusoto_core::Region;
-use rusoto_s3::{Delete, DeleteObjectsRequest, ObjectIdentifier, S3};
 use tokio_postgres::{NoTls, Statement};
 
 /// Number of calls fetched, deleted from S3, and deleted from PostgreSQL per batch.
@@ -63,11 +62,7 @@ pub async fn run(_args: Args) {
         endpoint = %s3_url,
         "creating S3 client"
     );
-    let region = Region::Custom {
-        name: s3_region,
-        endpoint: s3_url,
-    };
-    let s3_client = Arc::new(rusoto_s3::S3Client::new(region));
+    let s3_client = Arc::new(clearcut::s3::create_client(s3_region, s3_url).await);
     tracing::info!(bucket = %s3_bucket, "created S3 client");
 
     let update_stmt = postgres
@@ -158,25 +153,30 @@ pub async fn run(_args: Args) {
 
         tracing::debug!(batch, calls = rows.len(), "fetched batch of calls to prune");
 
-        let request = DeleteObjectsRequest {
-            bucket: s3_bucket.clone(),
-            delete: Delete {
-                objects: rows
-                    .iter()
-                    .map(|call| ObjectIdentifier {
-                        key: call.audio_file.clone(),
-                        ..Default::default()
-                    })
-                    .collect(),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+        let object_ids: Vec<ObjectIdentifier> = rows
+            .iter()
+            .map(|call| {
+                ObjectIdentifier::builder()
+                    .key(call.audio_file.clone())
+                    .build()
+                    .expect("valid S3 key")
+            })
+            .collect();
+        let delete = Delete::builder()
+            .set_objects(Some(object_ids))
+            .build()
+            .expect("valid Delete");
 
         let out = {
             let mut attempt = 1;
             loop {
-                match s3_client.delete_objects(request.clone()).await {
+                match s3_client
+                    .delete_objects()
+                    .bucket(s3_bucket.clone())
+                    .delete(delete.clone())
+                    .send()
+                    .await
+                {
                     Ok(out) => break out,
                     Err(e) if attempt < S3_ATTEMPTS => {
                         tracing::warn!(
@@ -197,7 +197,7 @@ pub async fn run(_args: Args) {
             }
         };
 
-        let deleted = out.deleted.as_ref().map_or(0, Vec::len);
+        let deleted = out.deleted().len();
         tracing::debug!(
             batch,
             requested = rows.len(),
@@ -205,14 +205,14 @@ pub async fn run(_args: Args) {
             "deleted audio files from S3"
         );
 
-        if let Some(errors) = out.errors.filter(|errors| !errors.is_empty()) {
-            let first = errors.first().expect("non-empty errors");
+        if !out.errors().is_empty() {
+            let first = &out.errors()[0];
             tracing::error!(
                 batch,
-                failed = errors.len(),
-                key = first.key.as_deref().unwrap_or(""),
-                code = first.code.as_deref().unwrap_or(""),
-                message = first.message.as_deref().unwrap_or(""),
+                failed = out.errors().len(),
+                key = first.key().unwrap_or(""),
+                code = first.code().unwrap_or(""),
+                message = first.message().unwrap_or(""),
                 "S3 failed to delete some audio files; leaving database rows intact for the next run"
             );
             std::process::exit(1);

@@ -1,9 +1,8 @@
 use crate::api::stream::Event;
 use axum::Extension;
-use snowflake::SnowflakeGenerator;
 use clearcut::transcribe::TranscriptionClient;
 use deadpool_postgres::{Manager, ManagerConfig, Pool};
-use rusoto_core::Region;
+use snowflake::SnowflakeGenerator;
 use std::env;
 use std::net::SocketAddr;
 use std::str::FromStr;
@@ -53,11 +52,13 @@ pub async fn main() {
         tracing::error!("Missing environment variable: S3_URL");
         std::process::exit(1);
     }
-    let region = Region::Custom {
-        name: env::var("S3_REGION").expect("S3_REGION not set"),
-        endpoint: env::var("S3_URL").expect("S3_URL not set"),
-    };
-    let s3_client = Arc::new(rusoto_s3::S3Client::new(region));
+    let s3_client = Arc::new(
+        clearcut::s3::create_client(
+            env::var("S3_REGION").expect("S3_REGION not set"),
+            env::var("S3_URL").expect("S3_URL not set"),
+        )
+        .await,
+    );
     tracing::info!("Created S3 client");
 
     let snowflake_generator = Arc::new(Mutex::new(SnowflakeGenerator::new(0, 0)));

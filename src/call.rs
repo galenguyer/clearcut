@@ -1,19 +1,11 @@
+use aws_sdk_s3::primitives::ByteStream;
+use aws_sdk_s3::Client as S3Client;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use deadpool_postgres::{Pool, PoolError};
-use rusoto_s3::GetObjectError;
-use rusoto_s3::GetObjectRequest;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tokio::io::AsyncReadExt;
 use tokio_postgres::types::Json;
-
-use rusoto_core::ByteStream;
-use rusoto_core::RusotoError;
-use rusoto_s3::PutObjectError;
-use rusoto_s3::PutObjectRequest;
-use rusoto_s3::S3Client;
-use rusoto_s3::S3;
 
 use crate::dedup::{find_best_match, Candidate, DedupConfig, DedupMatch};
 use crate::transcribe::Transcript;
@@ -245,45 +237,32 @@ impl Call {
         Ok(true)
     }
 
-    pub async fn upload(
-        &self,
-        s3_client: &Arc<S3Client>,
-    ) -> Result<(), RusotoError<PutObjectError>> {
-        let request = PutObjectRequest {
-            bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
-            key: self.audio_file.clone(),
-            body: Some(ByteStream::from(self.audio_data.to_vec())),
-            content_type: Some(
-                new_mime_guess::from_path(&self.audio_file)
-                    .first_or_octet_stream()
-                    .to_string(),
-            ),
-            // acl: Some(String::from("public-read")),
-            expires: None,
-            ..Default::default()
-        };
-
-        let _obj = s3_client.put_object(request).await?;
-
+    pub async fn upload(&self, s3_client: &Arc<S3Client>) -> anyhow::Result<()> {
+        let bucket = std::env::var("S3_BUCKET").unwrap_or_else(|_| String::from("clearcut"));
+        let content_type = new_mime_guess::from_path(&self.audio_file)
+            .first_or_octet_stream()
+            .to_string();
+        s3_client
+            .put_object()
+            .bucket(bucket)
+            .key(self.audio_file.clone())
+            .body(ByteStream::from(self.audio_data.to_vec()))
+            .content_type(content_type)
+            .send()
+            .await?;
         Ok(())
     }
 
-    pub async fn download(
-        &self,
-        s3_client: &Arc<S3Client>,
-    ) -> Result<Bytes, RusotoError<GetObjectError>> {
-        let request = GetObjectRequest {
-            bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
-            key: self.audio_file.clone(),
-            ..Default::default()
-        };
-
-        let obj = s3_client.get_object(request).await?;
-        let body = obj.body.unwrap();
-
-        let mut buf: Vec<u8> = Vec::new();
-        body.into_async_read().read_to_end(&mut buf).await?;
-        Ok(Bytes::copy_from_slice(&buf))
+    pub async fn download(&self, s3_client: &Arc<S3Client>) -> anyhow::Result<Bytes> {
+        let bucket = std::env::var("S3_BUCKET").unwrap_or_else(|_| String::from("clearcut"));
+        let output = s3_client
+            .get_object()
+            .bucket(bucket)
+            .key(self.audio_file.clone())
+            .send()
+            .await?;
+        let data = output.body.collect().await?;
+        Ok(data.into_bytes())
     }
 
     pub async fn list(
