@@ -28,7 +28,7 @@ impl ApiKey {
         ApiKey {
             system_id: system_id.to_string(),
             api_key: {
-                let mut rng = rand::thread_rng();
+                let mut rng = rand::rng();
                 let mut key = [0u8; 24];
                 rng.fill_bytes(&mut key);
                 bs58::encode(key).into_string()

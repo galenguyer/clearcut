@@ -1,4 +1,3 @@
-use axum::async_trait;
 use axum::extract::ConnectInfo;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
@@ -8,7 +7,6 @@ use std::net::SocketAddr;
 
 pub struct ClientIp(pub Option<IpAddr>);
 
-#[async_trait]
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = (StatusCode, &'static str);
 

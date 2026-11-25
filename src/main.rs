@@ -146,8 +146,13 @@ pub async fn main() {
         .parse()
         .unwrap();
     tracing::info!(address = bind_address.to_string(), "starting server");
-    axum::Server::bind(&bind_address).http1_max_buf_size(8 * 1024 * 1024)
-        .serve(app.into_make_service_with_connect_info::<SocketAddr>())
+    let listener = tokio::net::TcpListener::bind(bind_address)
         .await
         .unwrap();
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .unwrap();
 }
