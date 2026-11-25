@@ -1,64 +1,70 @@
-use std::{env, str::FromStr, sync::Arc};
+use std::{
+    env,
+    str::FromStr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use bytes::Bytes;
 use clearcut::Call;
-use deadpool_postgres::{Manager, ManagerConfig, Pool};
+use deadpool_postgres::{Client, Manager, ManagerConfig, Pool};
 use rusoto_core::Region;
 use rusoto_s3::{Delete, DeleteObjectsRequest, ObjectIdentifier, S3};
-use tokio_postgres::NoTls;
+use tokio_postgres::{NoTls, Statement};
+
+/// Number of calls fetched, deleted from S3, and deleted from PostgreSQL per batch.
+const CHUNK_SIZE: i32 = 1000;
+/// Pause between batches to avoid saturating the database.
+const BATCH_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(clap::Args)]
 pub struct Args {}
 
 pub async fn run(_args: Args) {
-    dotenvy::dotenv().ok();
-    if env::var("RUST_LOG").is_err() {
-        env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_BIN_NAME")));
-    }
-    tracing_subscriber::fmt::init();
+    let started = Instant::now();
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting prune-calls");
 
-    tracing::info!("Starting Clearcut v{}", env!("CARGO_PKG_VERSION"));
-
-    tracing::debug!("Starting PostgreSQL connection pool");
-    // Ensure that the POSTGRES_URL environment variable is set
-    if env::var("POSTGRES_URL").is_err() {
-        tracing::error!("Missing environment variable: POSTGRES_URL");
+    // Parse the connection string without ever logging it: it carries the
+    // database password.
+    let pg_url = required_env("POSTGRES_URL");
+    let pg_config = tokio_postgres::Config::from_str(&pg_url).unwrap_or_else(|e| {
+        tracing::error!(error = %e, "invalid POSTGRES_URL");
         std::process::exit(1);
-    }
-    // Create a new PostgreSQL configuration from the POSTGRES_URL environment variable
-    let pg_config =
-        tokio_postgres::Config::from_str(&env::var("POSTGRES_URL").expect("POSTGRES_URL not set"))
-            .unwrap();
+    });
     tracing::debug!(
-        "POSTGRES_URL: {}",
-        env::var("POSTGRES_URL").expect("POSTGRES_URL not set")
+        hosts = ?pg_config.get_hosts(),
+        ports = ?pg_config.get_ports(),
+        user = pg_config.get_user().unwrap_or("<unset>"),
+        dbname = pg_config.get_dbname().unwrap_or("<unset>"),
+        "parsed PostgreSQL configuration"
     );
+
     let mgr_config = ManagerConfig {
         recycling_method: deadpool_postgres::RecyclingMethod::Fast,
     };
-    // Create a new PostgreSQL connection pool manager
     let mgr = Manager::from_config(pg_config, NoTls, mgr_config);
-    // Create a new PostgreSQL connection pool
     let pg_pool = Arc::new(Pool::builder(mgr).max_size(8).build().unwrap());
-    tracing::info!("Connected to PostgreSQL");
 
-    // Validate S3 settings
-    if env::var("S3_REGION").is_err() {
-        tracing::error!("Missing environment variable: S3_REGION");
+    let postgres = pg_pool.get().await.unwrap_or_else(|e| {
+        tracing::error!(error = %e, "failed to acquire PostgreSQL connection");
         std::process::exit(1);
-    }
-    if env::var("S3_URL").is_err() {
-        tracing::error!("Missing environment variable: S3_URL");
-        std::process::exit(1);
-    }
+    });
+    tracing::info!("connected to PostgreSQL");
+
+    let s3_region = required_env("S3_REGION");
+    let s3_url = required_env("S3_URL");
+    let s3_bucket = env::var("S3_BUCKET").unwrap_or_else(|_| String::from("clearcut"));
+    tracing::debug!(
+        region = %s3_region,
+        endpoint = %s3_url,
+        "creating S3 client"
+    );
     let region = Region::Custom {
-        name: env::var("S3_REGION").expect("S3_REGION not set"),
-        endpoint: env::var("S3_URL").expect("S3_URL not set"),
+        name: s3_region,
+        endpoint: s3_url,
     };
     let s3_client = Arc::new(rusoto_s3::S3Client::new(region));
-    tracing::info!("Created S3 client");
-
-    let postgres = pg_pool.get().await.unwrap();
+    tracing::info!(bucket = %s3_bucket, "created S3 client");
 
     let update_stmt = postgres
         .prepare(
@@ -77,36 +83,58 @@ pub async fn run(_args: Args) {
 
     //postgres.execute(&update_stmt, &[]).await.unwrap();
 
-    const CHUNK_SIZE: i32 = 1000;
-    let get_batch_stmt = postgres
-        .prepare(
-            r"
+    let get_batch_stmt = prepare(
+        &postgres,
+        "get_batch",
+        r"
         SELECT calls.id, calls.audio_file, calls.system_id, calls.talkgroup_id
         FROM calls
             WHERE calls.deleted = 't'
         LIMIT $1::INTEGER
     ",
-        )
-        .await
-        .unwrap();
-    let del_sources = postgres
-        .prepare(r"DELETE FROM sources WHERE call_id = ANY($1)")
-        .await
-        .unwrap();
-    let del_transcripts = postgres
-        .prepare("DELETE FROM transcripts WHERE call_id = ANY($1)")
-        .await
-        .unwrap();
-    let delete_stmt = postgres
-        .prepare(r"DELETE FROM calls WHERE id = ANY($1)")
-        .await
-        .unwrap();
+    )
+    .await;
+    let del_sources = prepare(
+        &postgres,
+        "delete_sources",
+        r"DELETE FROM sources WHERE call_id = ANY($1)",
+    )
+    .await;
+    let del_transcripts = prepare(
+        &postgres,
+        "delete_transcripts",
+        "DELETE FROM transcripts WHERE call_id = ANY($1)",
+    )
+    .await;
+    let delete_stmt = prepare(
+        &postgres,
+        "delete_calls",
+        r"DELETE FROM calls WHERE id = ANY($1)",
+    )
+    .await;
+
+    tracing::info!(chunk_size = CHUNK_SIZE, bucket = %s3_bucket, "pruning soft-deleted calls");
+
+    let mut batches = 0u64;
+    let mut calls_pruned = 0u64;
 
     loop {
-        let rows = postgres
-            .query(&get_batch_stmt, &[&CHUNK_SIZE])
-            .await
-            .unwrap()
+        let rows = match postgres.query(&get_batch_stmt, &[&CHUNK_SIZE]).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::error!(error = %e, "failed to fetch calls to prune");
+                std::process::exit(1);
+            }
+        };
+
+        if rows.is_empty() {
+            tracing::debug!("no soft-deleted calls left to prune");
+            break;
+        }
+
+        batches += 1;
+        let batch = batches;
+        let rows = rows
             .iter()
             .map(|row| Call {
                 id: row.get::<usize, String>(0).parse().unwrap(),
@@ -124,9 +152,10 @@ pub async fn run(_args: Args) {
             })
             .collect::<Vec<_>>();
 
-        tracing::info!("found {} calls to prune", rows.len());
+        tracing::debug!(batch, calls = rows.len(), "fetched batch of calls to prune");
+
         let request = DeleteObjectsRequest {
-            bucket: std::env::var("S3_BUCKET").unwrap_or(String::from("clearcut")),
+            bucket: s3_bucket.clone(),
             delete: Delete {
                 objects: rows
                     .iter()
@@ -135,39 +164,105 @@ pub async fn run(_args: Args) {
                         ..Default::default()
                     })
                     .collect(),
-                // quiet: Some(true),
                 ..Default::default()
             },
             ..Default::default()
         };
 
-        let del_res = s3_client.delete_objects(request).await;
-        if let Err(e) = del_res {
-            tracing::error!("error deleting calls from s3 {:?}", e);
-            return;
-        } else {
-            tracing::info!("deleted batch of {} calls from s3", rows.len());
+        match s3_client.delete_objects(request).await {
+            Ok(out) => {
+                let deleted = out.deleted.as_ref().map_or(0, Vec::len);
+                tracing::debug!(
+                    batch,
+                    requested = rows.len(),
+                    deleted,
+                    "deleted audio files from S3"
+                );
+
+                if let Some(errors) = out.errors.filter(|errors| !errors.is_empty()) {
+                    let first = errors.first().expect("non-empty errors");
+                    tracing::error!(
+                        batch,
+                        failed = errors.len(),
+                        key = first.key.as_deref().unwrap_or(""),
+                        code = first.code.as_deref().unwrap_or(""),
+                        message = first.message.as_deref().unwrap_or(""),
+                        "S3 failed to delete some audio files; leaving database rows intact for the next run"
+                    );
+                    std::process::exit(1);
+                }
+            }
+            Err(e) => {
+                tracing::error!(batch, error = %e, "failed to delete audio files from S3");
+                std::process::exit(1);
+            }
         }
 
         let del_ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
-        postgres
+        let sources = postgres
             .execute(&del_sources, &[&del_ids])
             .await
-            .expect("error deleting sources ref by id");
-        postgres
+            .unwrap_or_else(|e| {
+                tracing::error!(batch, error = %e, "failed to delete sources");
+                std::process::exit(1);
+            });
+        let transcripts = postgres
             .execute(&del_transcripts, &[&del_ids])
             .await
-            .expect("error deleting transcripts ref by id");
-        postgres
+            .unwrap_or_else(|e| {
+                tracing::error!(batch, error = %e, "failed to delete transcripts");
+                std::process::exit(1);
+            });
+        let deleted_calls = postgres
             .execute(&delete_stmt, &[&del_ids])
             .await
-            .expect("error deleting rows from postgres");
-        tracing::info!("deleted {} calls from postgres", rows.len());
+            .unwrap_or_else(|e| {
+                tracing::error!(batch, error = %e, "failed to delete calls");
+                std::process::exit(1);
+            });
+        calls_pruned += deleted_calls;
 
-        if rows.len().lt(&(CHUNK_SIZE as usize)) {
+        tracing::info!(
+            batch,
+            calls = deleted_calls,
+            sources,
+            transcripts,
+            calls_pruned,
+            "pruned batch"
+        );
+
+        if rows.len() < CHUNK_SIZE as usize {
             break;
         }
-        
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+
+        tracing::debug!(
+            batch,
+            seconds = BATCH_DELAY.as_secs(),
+            "sleeping before next batch"
+        );
+        tokio::time::sleep(BATCH_DELAY).await;
     }
+
+    tracing::info!(
+        batches,
+        calls = calls_pruned,
+        elapsed_secs = started.elapsed().as_secs_f64(),
+        "prune-calls complete"
+    );
+}
+
+/// Read a required environment variable, logging and exiting when it is absent.
+fn required_env(name: &'static str) -> String {
+    env::var(name).unwrap_or_else(|_| {
+        tracing::error!(variable = name, "missing required environment variable");
+        std::process::exit(1);
+    })
+}
+
+/// Prepare a statement, logging and exiting on failure.
+async fn prepare(postgres: &Client, name: &'static str, sql: &str) -> Statement {
+    postgres.prepare(sql).await.unwrap_or_else(|e| {
+        tracing::error!(statement = name, error = %e, "failed to prepare statement");
+        std::process::exit(1);
+    })
 }

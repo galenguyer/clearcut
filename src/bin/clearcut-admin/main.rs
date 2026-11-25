@@ -7,6 +7,9 @@
 //!    `pub async fn run(args: Args)`.
 //! 2. Declare the module below.
 //! 3. Add a variant to `Command` and a matching arm in `main`.
+//!
+//! The tracing subscriber is installed here, once, before dispatching so
+//! sub-commands only emit events.
 
 mod import;
 mod prune_calls;
@@ -22,6 +25,9 @@ use clap::{Parser, Subcommand};
     long_about = None
 )]
 struct Cli {
+    /// Enable debug-level logs from the admin commands
+    #[arg(short, long, global = true)]
+    verbose: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -37,13 +43,20 @@ enum Command {
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
+    let cli = Cli::parse();
+
     // Sub-commands inherit RUST_LOG; default to the binary's crate target so
     // their module paths (`clearcut_admin::*`) match, unlike `CARGO_BIN_NAME`.
-    if std::env::var("RUST_LOG").is_err() {
+    if cli.verbose {
+        // The flag wins over RUST_LOG and only enables this crate's targets,
+        // keeping dependency logs hidden.
+        std::env::set_var("RUST_LOG", format!("{}=debug", env!("CARGO_CRATE_NAME")));
+    } else if std::env::var("RUST_LOG").is_err() {
         std::env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_CRATE_NAME")));
     }
+    tracing_subscriber::fmt::init();
 
-    match Cli::parse().command {
+    match cli.command {
         Command::Import(args) => import::run(args).await,
         Command::PruneCalls(args) => prune_calls::run(args).await,
     }

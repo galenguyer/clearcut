@@ -17,12 +17,6 @@ pub struct Args {
 }
 
 pub async fn run(cli: Args) {
-    dotenvy::dotenv().ok();
-    if env::var("RUST_LOG").is_err() {
-        env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_BIN_NAME")));
-    }
-    tracing_subscriber::fmt::init();
-
     tracing::info!("Starting Clearcut v{}", env!("CARGO_PKG_VERSION"));
 
     tracing::debug!("Starting PostgreSQL connection pool");
