@@ -7,8 +7,10 @@ use rusoto_core::Region;
 use rusoto_s3::{Delete, DeleteObjectsRequest, ObjectIdentifier, S3};
 use tokio_postgres::NoTls;
 
-#[tokio::main]
-async fn main() {
+#[derive(clap::Args)]
+pub struct Args {}
+
+pub async fn run(_args: Args) {
     dotenvy::dotenv().ok();
     if env::var("RUST_LOG").is_err() {
         env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_BIN_NAME")));

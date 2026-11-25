@@ -1,4 +1,3 @@
-use clap::{command, Parser};
 use clearcut::{ApiKey, System, Talkgroup};
 use deadpool_postgres::{Manager, ManagerConfig, Pool};
 use std::env;
@@ -6,9 +5,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tokio_postgres::NoTls;
 
-#[derive(Parser)]
-#[command(author, version, about, long_about = None)]
-struct Cli {
+#[derive(clap::Args)]
+pub struct Args {
     id: String,
     #[arg(short, long)]
     name: Option<String>,
@@ -18,8 +16,7 @@ struct Cli {
     talkgroup_file: Option<String>,
 }
 
-#[tokio::main]
-async fn main() {
+pub async fn run(cli: Args) {
     dotenvy::dotenv().ok();
     if env::var("RUST_LOG").is_err() {
         env::set_var("RUST_LOG", format!("{}=info", env!("CARGO_BIN_NAME")));
@@ -57,8 +54,6 @@ async fn main() {
         std::process::exit(1);
     }
     let systems = systems.unwrap();
-
-    let cli = Cli::parse();
 
     if systems.iter().any(|system| system.id == cli.id) {
         tracing::error!("System already exists: {}", cli.id);
